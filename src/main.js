@@ -10,6 +10,7 @@ import { TeamController } from './entities/TeamController.js';
 import { AI_PRESETS, CpuBrain } from './entities/CpuBrain.js';
 import { LandscapeHUD } from './ui/LandscapeHUD.js';
 import { MenuFlow } from './ui/MenuFlow.js';
+import { SoundFX } from './audio/SoundFX.js';
 import { MATCH_STATES, MatchEngine } from './core/MatchEngine.js';
 
 // スマホ横持ち時の長押しメニュー・ピンチズームを抑止
@@ -20,6 +21,53 @@ const container = document.getElementById('app');
 
 // モーション尺の全体倍率（0.5倍速にしたい場合は 2.0、標準は 1.0）
 const ANIM_DURATION_SCALE = 1.0;
+
+// 0. Web Audio API 音響合成システム初期化（初回タップで自動アンロック＆UIタップ自動連携）
+const soundFX = new SoundFX();
+soundFX.attachGlobalUiListeners();
+window.soundFX = soundFX;
+
+function mountAudioToggleButton() {
+  if (document.getElementById('st-audio-toggle-btn')) return;
+  const btn = document.createElement('button');
+  btn.id = 'st-audio-toggle-btn';
+  btn.type = 'button';
+  btn.title = '効果音 ON / OFF';
+  Object.assign(btn.style, {
+    position: 'fixed',
+    top: 'max(10px, env(safe-area-inset-top))',
+    right: 'max(12px, env(safe-area-inset-right))',
+    zIndex: '3600',
+    padding: '6px 11px',
+    background: 'rgba(9, 11, 14, 0.82)',
+    border: '1px solid rgba(244, 243, 238, 0.28)',
+    borderLeft: '3px solid #E8B931',
+    color: '#F4F3EE',
+    fontFamily: "'Barlow Condensed', 'Arial Narrow', sans-serif",
+    fontSize: '12px',
+    fontWeight: '800',
+    letterSpacing: '0.12em',
+    cursor: 'pointer',
+    userSelect: 'none',
+    WebkitUserSelect: 'none',
+  });
+
+  const syncLabel = () => {
+    const muted = soundFX.isMuted();
+    btn.textContent = muted ? 'SFX OFF' : 'SFX ON';
+    btn.style.borderLeftColor = muted ? '#939AA8' : '#C6F91F';
+    btn.style.color = muted ? '#939AA8' : '#F4F3EE';
+  };
+  syncLabel();
+
+  btn.addEventListener('click', () => {
+    soundFX.toggleMute();
+    syncLabel();
+  });
+  document.body.appendChild(btn);
+}
+
+mountAudioToggleButton();
 
 // 1. シーン・体育館コート・TPSカメラ・ボール描画・入力初期化
 const sceneManager = new SceneManager(container);
@@ -111,6 +159,7 @@ const localState = {
   appMode: 'menu', // 'menu' | 'match'
   activeStage: null,
   menuCameraAngle: 0,
+  lastScoringAttackType: null,
 
   pendingPlayerToss: null,
   manualReceiveBoost: 0,
@@ -193,6 +242,7 @@ function applyStageToOpponent(stage) {
  * メニューからの試合開始処理
  */
 function startTourMatch({ stage, lineupCharacters }) {
+  soundFX.unlock();
   applyPlayerLineupToCourt(lineupCharacters);
   applyStageToOpponent(stage);
 
@@ -200,6 +250,7 @@ function startTourMatch({ stage, lineupCharacters }) {
   localState.bounceActive = false;
   localState.pendingPlayerToss = null;
   localState.manualReceiveBoost = 0;
+  localState.lastScoringAttackType = null;
 
   hud.hideMatchResult();
   matchEngine.dispatchAction(
@@ -350,6 +401,7 @@ function handlePlayerReceiveButton() {
   if (snap.state !== MATCH_STATES.RALLY) return;
   const active = playerTeam.getActiveAthlete();
   active.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
+  soundFX.playWhoosh(0.45);
   localState.manualReceiveBoost = 0.3;
 }
 
@@ -360,6 +412,7 @@ function handlePlayerBlockButton() {
 
   const active = playerTeam.getActiveAthlete();
   if (Math.abs(active.position.z) >= PHYSICS.BLOCK_ZONE_Z) {
+    soundFX.playUiTap('error');
     hud.showCallout('NET ZONE ONLY', 'ネット際 (Z < 1.3m) でブロック可能', '#94a3b8', 850);
     return;
   }
@@ -380,17 +433,22 @@ function handlePlayerSwitchButton() {
 }
 
 /**
- * MatchEngine からのドメインイベントを受け取り、CpuBrain・モーション・VFX・カメラ・HUD・MenuFlowを駆動する
+ * MatchEngine からのドメインイベントを受け取り、CpuBrain・モーション・VFX・SoundFX・カメラ・HUD・MenuFlowを駆動する
  */
 function handleMatchEvent(ev) {
   if (cpuBrain) {
     cpuBrain.onMatchEvent(ev);
   }
 
+  const isLiveMatch = localState.appMode === 'match';
+
   switch (ev.type) {
     case 'MATCH_STARTED': {
       hud.hideMatchResult();
       hud.updateScoreboard(ev.snapshot);
+      if (isLiveMatch) {
+        soundFX.playWhistle('serve_ready');
+      }
       break;
     }
 
@@ -398,6 +456,7 @@ function handleMatchEvent(ev) {
       localState.bounceActive = false;
       localState.pendingPlayerToss = null;
       localState.manualReceiveBoost = 0;
+      localState.lastScoringAttackType = null;
 
       // 両チーム6人を正規サーブフォーメーションへ配置
       for (const role of ['tekong', 'feeder', 'killer']) {
@@ -422,10 +481,11 @@ function handleMatchEvent(ev) {
       hud.setStatus(isPlayerServing ? 'YOUR SERVE' : 'CPU SERVE', 'tekong');
 
       if (
-        localState.appMode === 'match' &&
+        isLiveMatch &&
         ev.snapshot.scores.player + ev.snapshot.scores.opponent > 0 &&
         ev.servesRemaining === 3
       ) {
+        soundFX.playWhistle('serve_ready');
         hud.showCallout(
           'CHANGE SERVE!',
           isPlayerServing ? '3本交代 → あなたのサーブ権' : '3本交代 → CPUのサーブ権',
@@ -439,6 +499,9 @@ function handleMatchEvent(ev) {
     case 'SERVE_TOSS_LAUNCHED': {
       const feeder = ev.team === 'player' ? playerTeam.getAthlete('feeder') : opponentTeam.feeder;
       feeder.triggerAction(ANIM_STATES.TOSS, 0.56 * ANIM_DURATION_SCALE, 0, 0);
+      if (isLiveMatch) {
+        soundFX.playBallHit('toss', 0.68);
+      }
 
       ballRenderer.clearTrail();
       ballRenderer.showLandingRingParts();
@@ -455,10 +518,18 @@ function handleMatchEvent(ev) {
       const tekong = ev.team === 'player' ? playerTeam.getAthlete('tekong') : opponentTeam.tekong;
       tekong.yaw = ev.team === 'player' ? Math.PI : 0;
       tekong.triggerAction(ANIM_STATES.SERVE, 0.86 * ANIM_DURATION_SCALE, 0, 0);
+      if (isLiveMatch) {
+        soundFX.playWhoosh(0.65);
+      }
       break;
     }
 
     case 'SERVE_KICKED': {
+      localState.lastScoringAttackType = 'serve';
+      if (isLiveMatch) {
+        soundFX.playBallHit('serve', 1.0);
+      }
+
       const dir = new THREE.Vector3(
         ev.trajectory.velocity.vx,
         ev.trajectory.velocity.vy,
@@ -488,10 +559,14 @@ function handleMatchEvent(ev) {
     }
 
     case 'BALL_RECEIVED': {
+      localState.lastScoringAttackType = null;
       const receiver =
         ev.team === 'player' ? playerTeam.getAthlete(ev.role) : opponentTeam[ev.role];
       if (receiver) {
         receiver.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
+      }
+      if (isLiveMatch) {
+        soundFX.playBallHit('receive', 0.78);
       }
 
       sceneManager.spawnImpactEffect(ev.origin, {
@@ -518,6 +593,9 @@ function handleMatchEvent(ev) {
         ev.team === 'player' ? playerTeam.getAthlete(ev.role) : opponentTeam[ev.role];
       if (feeder) {
         feeder.triggerAction(ANIM_STATES.TOSS, 0.58 * ANIM_DURATION_SCALE, 0, 0);
+      }
+      if (isLiveMatch) {
+        soundFX.playBallHit('toss', 0.72);
       }
 
       sceneManager.spawnImpactEffect(ev.origin, {
@@ -554,16 +632,37 @@ function handleMatchEvent(ev) {
         killer.yaw = ev.team === 'player' ? Math.PI : 0;
         killer.triggerAction(spec.animState, spec.duration, 0, 0);
       }
+
+      if (isLiveMatch) {
+        if (ev.attackType === 'rolling') {
+          soundFX.playRollingWindup();
+        } else if (ev.attackType === 'scissors') {
+          soundFX.playWhoosh(0.88);
+        } else {
+          soundFX.playWhoosh(0.45);
+        }
+      }
       break;
     }
 
     case 'ATTACK_LAUNCHED': {
+      localState.lastScoringAttackType = ev.attackType;
       const spec = ATTACK_VFX[ev.attackType] || ATTACK_VFX.scissors;
       const dir = new THREE.Vector3(
         ev.trajectory.velocity.vx,
         ev.trajectory.velocity.vy,
         ev.trajectory.velocity.vz
       ).normalize();
+
+      if (isLiveMatch) {
+        if (ev.attackType === 'rolling') {
+          soundFX.playRollingImpact();
+        } else if (ev.attackType === 'scissors') {
+          soundFX.playBallHit('scissors', 1.05);
+        } else {
+          soundFX.playBallHit('tap', 0.8);
+        }
+      }
 
       sceneManager.spawnImpactEffect(ev.origin, {
         ...spec.vfx,
@@ -595,6 +694,9 @@ function handleMatchEvent(ev) {
         actor.yaw = ev.team === 'player' ? Math.PI : 0;
         actor.triggerAction(ANIM_STATES.BLOCK, 0.74 * ANIM_DURATION_SCALE, 0, 0);
       }
+      if (isLiveMatch) {
+        soundFX.playJump(0.82);
+      }
       if (ev.team === 'player') {
         hud.showCallout('BLOCK WALL!', '背面ジャンプブロック！', '#f97316', 750);
       }
@@ -604,6 +706,9 @@ function handleMatchEvent(ev) {
     case 'ROLE_SWITCHED': {
       if (ev.team === 'player' && ev.role) {
         playerTeam.setActiveRole(ev.role);
+        if (isLiveMatch) {
+          soundFX.playUiTap('switch');
+        }
         const desc = ev.role === 'killer' ? 'ネット際ブロッカーへ切替' : '後方レシーバーへ切替';
         hud.showCallout(ev.role.toUpperCase(), desc, '#818cf8', 700);
       }
@@ -611,6 +716,9 @@ function handleMatchEvent(ev) {
     }
 
     case 'NET_HIT': {
+      if (isLiveMatch) {
+        soundFX.playNetHit(ev.netType);
+      }
       sceneManager.spawnImpactEffect(ev.position, {
         intensity: ev.netType === 'net_fault' ? 0.85 : 0.5,
         color: 0xfca5a5,
@@ -625,6 +733,11 @@ function handleMatchEvent(ev) {
     }
 
     case 'BLOCK_COLLISION': {
+      localState.lastScoringAttackType = ev.outcome;
+      if (isLiveMatch) {
+        soundFX.playBlockCollision(ev.outcome);
+      }
+
       const reboundDir = new THREE.Vector3(
         ev.trajectory.velocity.vx,
         ev.trajectory.velocity.vy,
@@ -684,6 +797,16 @@ function handleMatchEvent(ev) {
         startVisualBounce(ev.landing);
       }
 
+      if (isLiveMatch) {
+        soundFX.playWhistle('point');
+        const isBigPlay =
+          localState.lastScoringAttackType === 'rolling' ||
+          localState.lastScoringAttackType === 'stuff_block' ||
+          localState.lastScoringAttackType === 'blast_through';
+        const cheerLevel = isBigPlay ? 1.1 : 0.8;
+        soundFX.playCrowdCheer(cheerLevel, ev.winner === 'player');
+      }
+
       const sideText = ev.winner === 'player' ? 'YOU POINT!' : 'CPU POINT';
       const subText = `${sideText}   ${ev.scores.player} - ${ev.scores.opponent}`;
       hud.showCutIn(ev.title, subText, ev.color, 1650);
@@ -692,6 +815,10 @@ function handleMatchEvent(ev) {
 
     case 'SET_ENDED': {
       hud.updateScoreboard(ev.snapshot);
+      if (isLiveMatch) {
+        soundFX.playWhistle('set_end');
+        soundFX.playCrowdCheer(1.15, ev.winner === 'player');
+      }
       const winnerLabel = ev.winner === 'player' ? 'YOU WIN SET!' : 'CPU TAKES SET';
       hud.showCutIn(
         `SET ${ev.setNumber} CLEAR`,
@@ -707,6 +834,9 @@ function handleMatchEvent(ev) {
       hud.setMode('idle');
       hud.hideMatchResult();
       localState.appMode = 'menu';
+
+      soundFX.playWhistle('match_end');
+      soundFX.playCrowdCheer(1.28, ev.snapshot.matchWinner === 'player');
 
       if (menuFlow && localState.activeStage) {
         menuFlow.recordAndShowMatchResult({
@@ -725,11 +855,16 @@ function handleMatchEvent(ev) {
 }
 
 /* ==========================================================================
- * 視覚バウンド演出
+ * 視覚バウンド演出（着弾・床バウンド音つき）
  * ========================================================================== */
 
 function startVisualBounce(landing) {
   ballRenderer.triggerLandingImpact(landing.x, landing.z, Boolean(landing.inBounds));
+  if (localState.appMode === 'match') {
+    const impactSpeed = Math.hypot(landing.vx || 0, landing.vy || 3.5, landing.vz || 0);
+    soundFX.playFloorBounce(Math.min(1.0, 0.35 + impactSpeed * 0.045));
+  }
+
   localState.bounceActive = true;
   localState.bouncePos.set(landing.x, Math.max(PHYSICS.BALL_RADIUS, landing.y || 0), landing.z);
   localState.bounceVel.set(
@@ -750,6 +885,9 @@ function updateVisualBounce(dt) {
   if (localState.bouncePos.y <= PHYSICS.BALL_RADIUS) {
     localState.bouncePos.y = PHYSICS.BALL_RADIUS;
     if (Math.abs(localState.bounceVel.y) > 0.75) {
+      if (localState.appMode === 'match') {
+        soundFX.playFloorBounce(Math.min(0.65, Math.abs(localState.bounceVel.y) * 0.14));
+      }
       localState.bounceVel.y = -localState.bounceVel.y * 0.44;
       localState.bounceVel.x *= 0.72;
       localState.bounceVel.z *= 0.72;
@@ -890,7 +1028,7 @@ function updateMenuBackground(dt) {
     3.45,
     Math.cos(angle) * r + 1.6
   );
-  // 画面左にタイトルメニューがあるため、注視点を左寄りにして3D選手群を右側へ美しくフレーミング
+  // 画面左のタイトルメニューを避け、3D選手群を右側へ美しくフレーミング
   sceneManager.camera.lookAt(-1.6, 1.35, 1.4);
 
   const zeroMove = { x: 0, z: 0, magnitude: 0 };
@@ -934,7 +1072,6 @@ async function initGameDataAndMenus() {
     },
   });
 
-  // セーブ済みの編成＆初期ステージ外見を3D背景コートへ即時反映
   applyPlayerLineupToCourt(menuFlow.getActiveLineupCharacters());
   const firstStage = menuFlow.getStageByIndex(menuFlow.selectedStageIndex);
   if (firstStage) applyStageToOpponent(firstStage);
@@ -944,7 +1081,6 @@ async function initGameDataAndMenus() {
 
 initGameDataAndMenus().catch((err) => {
   console.error('Failed to load game data:', err);
-  // 万一JSON取得失敗時でもそのまま試合テストできるようフォールバック
   localState.appMode = 'match';
 });
 
