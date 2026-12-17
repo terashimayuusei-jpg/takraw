@@ -133,6 +133,27 @@ const REACH = Object.freeze({
   ATTACK: 2.55,
 });
 
+// サーブレシーブ（ボール位置タップ）の肌感調整用定数
+const SERVE_TAP_CFG = Object.freeze({
+  HIT_RADIUS_PX: 76,         // ボール中心からこのpx以内ならタップ命中（スマホなら 70〜95 推奨）
+  PERFECT_RADIUS_PX: 36,     // このpx以内なら位置評価が PERFECT 寄りになる
+  IMMEDIATE_WINDOW: 0.34,    // 着弾まで残り何秒以内からタップ受付するか（秒）
+  MIN_BALL_Z: 0.15,          // ネットを越えて自陣に入ってから有効にする Z 座標
+  AUTO_CHASE_SPEED: 0.92,    // サーブ飛来中、切り替わったキャラが着弾点へ自動で寄る速度倍率（0にすると完全手動移動）
+});
+
+const _projVec = new THREE.Vector3();
+
+function projectWorldToScreen(x, y, z) {
+  _projVec.set(x, y, z).project(sceneManager.camera);
+  const rect = sceneManager.renderer.domElement.getBoundingClientRect();
+  return {
+    x: rect.left + (_projVec.x * 0.5 + 0.5) * rect.width,
+    y: rect.top + (-_projVec.y * 0.5 + 0.5) * rect.height,
+    inFront: _projVec.z >= -1 && _projVec.z <= 1,
+  };
+}
+
 // 手動レシーブのタイミング許容幅（秒）
 const RECEIVE_TIMING = Object.freeze({
   ATTACK_IMMEDIATE: 0.28,   // ボタンを押して即レシーブ成立する残り時間
@@ -384,8 +405,8 @@ inputAdapter.onServeSwipe = (serveData) => {
 /**
  * 相手サーブ飛来中の画面タップ式レシーブ
  */
-inputAdapter.onReceiveTap = () => {
-  handlePlayerServeReceiveTap();
+inputAdapter.onReceiveTap = (tapData) => {
+  handlePlayerServeReceiveTap(tapData);
 };
 
 /**
@@ -440,7 +461,7 @@ function handlePlayerServeButton() {
 /**
  * 画面タップ式サーブレシーブの判定（FLX で許容ウィンドウを補正）
  */
-function handlePlayerServeReceiveTap() {
+function handlePlayerServeReceiveTap(tapData = null) {
   if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
   if (
@@ -454,65 +475,82 @@ function handlePlayerServeReceiveTap() {
     return;
   }
 
-  // 操作中キャラを基準にする（3人自動選択を残したい場合は既存の候補ループへ戻す）
+  // SERVE_KICKED で自動切替されたアクティブ選手を使用
   const receiver = playerTeam.getActiveAthlete();
-  const distBall = Math.hypot(receiver.position.x - snap.ball.x, receiver.position.z - snap.ball.z);
+  const sample = snap.ball;
+  const flxScale = getFlxWindowScale(receiver.stats);
+
+  // 1) 画面上のボール位置をタップできたか判定（PCキーボード操作で tapData が無い場合はスキップ）
+  let posAccuracy = 1.0;
+  if (tapData && Number.isFinite(tapData.clientX) && Number.isFinite(tapData.clientY)) {
+    const ballScreen = projectWorldToScreen(sample.x, sample.y, sample.z);
+    const tapDistPx = Math.hypot(tapData.clientX - ballScreen.x, tapData.clientY - ballScreen.y);
+    const allowedRadiusPx = SERVE_TAP_CFG.HIT_RADIUS_PX * (0.85 + 0.15 * flxScale);
+
+    if (!ballScreen.inFront || tapDistPx > allowedRadiusPx) {
+      receiver.triggerAction(ANIM_STATES.RECEIVE, 0.46 * ANIM_DURATION_SCALE, 0, 0);
+      soundFX.playWhoosh(0.32);
+      hud.showCallout('MISS TAP!', 'ボールの位置を狙ってタップ！', '#f87171', 650);
+      return;
+    }
+
+    // ボール中心に近いほど高評価 (0.65 〜 1.0)
+    posAccuracy =
+      tapDistPx <= SERVE_TAP_CFG.PERFECT_RADIUS_PX
+        ? 1.0
+        : THREE.MathUtils.clamp(1.0 - (tapDistPx / allowedRadiusPx) * 0.35, 0.65, 1.0);
+  }
+
+  // 2) タイミング判定（自陣に入ってから着弾直前のウィンドウ内か）
+  const rem = sample.remainingTime;
+  const immediateWindow = SERVE_TAP_CFG.IMMEDIATE_WINDOW * flxScale;
+
+  if (sample.z < SERVE_TAP_CFG.MIN_BALL_Z || rem > immediateWindow) {
+    receiver.triggerAction(ANIM_STATES.RECEIVE, 0.48 * ANIM_DURATION_SCALE, 0, 0);
+    soundFX.playWhoosh(0.35);
+    hud.showCallout('EARLY!', '引きつけてボールをタップ！', '#fbbf24', 650);
+    return;
+  }
+
+  // 3) キャラが着弾点／ボールに届いているかチェック
+  const distBall = Math.hypot(receiver.position.x - sample.x, receiver.position.z - sample.z);
   const distTarget = Math.hypot(
     receiver.position.x - snap.trajectory.target.x,
     receiver.position.z - snap.trajectory.target.z
   );
-  const bestDist = Math.min(distBall, distTarget);
-
-  const flxScale = getFlxWindowScale(receiver.stats);
-  const rem = snap.ball.remainingTime;
   const reachLimit = REACH.SERVE_RECEIVE_TAP + receiver.getReceiveReachBonus();
 
-  // 旧コードの `+ 0.9` マージンを削除
-  if (bestDist > reachLimit) {
+  if (Math.min(distBall, distTarget) > reachLimit) {
     receiver.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
     soundFX.playWhoosh(0.42);
-    hud.showCallout('TOO FAR!', 'コースに寄りきれていない！', '#f87171', 750);
+    hud.showCallout('TOO FAR!', 'コースに届かず！', '#f87171', 750);
     return;
   }
 
-  const immediateWindow = RECEIVE_TIMING.SERVE_IMMEDIATE * flxScale;
-  const queueWindow = RECEIVE_TIMING.SERVE_QUEUE * flxScale;
-
-  if (rem <= immediateWindow && snap.ball.z > -0.2) {
-    const diff = Math.abs(rem - 0.14);
-    let timingGrade = 'NORMAL';
-    let timingQuality = 0.65;
-    if (diff <= 0.08 * flxScale) {
-      timingGrade = 'PERFECT';
-      timingQuality = 1.0;
-    } else if (diff <= 0.18 * flxScale) {
-      timingGrade = 'GOOD';
-      timingQuality = 0.85;
-    }
-
-    localState.queuedServeReceive = null;
-    matchEngine.dispatchAction(
-      { type: 'RECEIVE', team: 'player', role: receiver.role, timingQuality, timingGrade },
-      buildActorsSnapshot()
-    );
-    return;
+  // 4) タイミング精度 × タップ位置精度でレシーブ品質を決定
+  const timeDiff = Math.abs(rem - 0.12);
+  let timeScore = 0.65;
+  if (timeDiff <= 0.08 * flxScale) {
+    timeScore = 1.0;
+  } else if (timeDiff <= 0.18 * flxScale) {
+    timeScore = 0.85;
   }
 
-  if (rem <= queueWindow) {
-    localState.queuedServeReceive = {
-      timer: RECEIVE_TIMING.SERVE_QUEUE_TTL,
+  const timingQuality = THREE.MathUtils.clamp(timeScore * 0.65 + posAccuracy * 0.35, 0.55, 1.0);
+  const timingGrade =
+    timingQuality >= 0.92 ? 'PERFECT' : timingQuality >= 0.78 ? 'GOOD' : 'NORMAL';
+
+  localState.queuedServeReceive = null;
+  matchEngine.dispatchAction(
+    {
+      type: 'RECEIVE',
+      team: 'player',
       role: receiver.role,
-      timingQuality: 0.72,
-      timingGrade: 'GOOD',
-    };
-    receiver.triggerAction(ANIM_STATES.RECEIVE, 0.52 * ANIM_DURATION_SCALE, 0, 0);
-    soundFX.playWhoosh(0.45);
-    return;
-  }
-
-  receiver.triggerAction(ANIM_STATES.RECEIVE, 0.48 * ANIM_DURATION_SCALE, 0, 0);
-  soundFX.playWhoosh(0.35);
-  hud.showCallout('EARLY!', '引きつけてタップ！', '#fbbf24', 650);
+      timingQuality,
+      timingGrade,
+    },
+    buildActorsSnapshot()
+  );
 }
 
 /**
