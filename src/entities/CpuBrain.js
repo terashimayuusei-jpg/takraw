@@ -1,11 +1,10 @@
 import * as THREE from 'three';
-import { ANIM_STATES, COURT, PHYSICS } from '../config.js';
+import { COURT, PHYSICS } from '../config.js';
 import { MATCH_STATES } from '../core/MatchEngine.js';
 import { getAttackAvailability } from '../core/Trajectory.js';
 
 /**
- * 難易度・チーム個性ごとに差し替え可能な外部AI設定プリセット
- * （Step 9以降のツアー進行・相手国ごとの戦術カラーにそのまま流用可能）
+ * 難易度・チーム個性ごとに差し替え可能な外部AI設定プリセット（TAP廃止・2種アタック構成）
  */
 export const AI_PRESETS = Object.freeze({
   rookie: {
@@ -14,9 +13,9 @@ export const AI_PRESETS = Object.freeze({
     moveSpeedScale: 0.72,
     receiveReach: 1.38,
     receiveMissRate: 0.24,
-    highTossPreference: 0.45,
+    highTossPreference: 0.48,
     openSpaceAwareness: 0.35,
-    attackWeights: { rolling: 0.3, scissors: 0.42, tap: 0.28 },
+    attackWeights: { rolling: 0.38, scissors: 0.62 },
     attackErrorRate: 0.14,
     blockReadSkill: 0.35,
     blockReactionDelay: 0.36,
@@ -31,9 +30,9 @@ export const AI_PRESETS = Object.freeze({
     moveSpeedScale: 0.85,
     receiveReach: 1.58,
     receiveMissRate: 0.11,
-    highTossPreference: 0.58,
+    highTossPreference: 0.6,
     openSpaceAwareness: 0.68,
-    attackWeights: { rolling: 0.46, scissors: 0.34, tap: 0.2 },
+    attackWeights: { rolling: 0.54, scissors: 0.46 },
     attackErrorRate: 0.06,
     blockReadSkill: 0.68,
     blockReactionDelay: 0.22,
@@ -48,9 +47,9 @@ export const AI_PRESETS = Object.freeze({
     moveSpeedScale: 0.96,
     receiveReach: 1.72,
     receiveMissRate: 0.04,
-    highTossPreference: 0.66,
+    highTossPreference: 0.68,
     openSpaceAwareness: 0.9,
-    attackWeights: { rolling: 0.56, scissors: 0.28, tap: 0.16 },
+    attackWeights: { rolling: 0.64, scissors: 0.36 },
     attackErrorRate: 0.025,
     blockReadSkill: 0.88,
     blockReactionDelay: 0.12,
@@ -63,39 +62,47 @@ export const AI_PRESETS = Object.freeze({
 
 export const DEFAULT_AI_PROFILE = AI_PRESETS.standard;
 
+function normalizeAttackWeights(rawWeights) {
+  const rolling = Math.max(0, Number(rawWeights?.rolling ?? 0.52));
+  // 旧 stages.json に tap が残っていてもシザース側へ自然に吸収
+  const legacyTap = Math.max(0, Number(rawWeights?.tap ?? 0));
+  const scissors = Math.max(0, Number(rawWeights?.scissors ?? 0.48)) + legacyTap;
+  const sum = rolling + scissors || 1;
+  return {
+    rolling: rolling / sum,
+    scissors: scissors / sum,
+  };
+}
+
 /**
  * 3対3セパタクロー対戦CPU思考AI（通信非依存・dispatchAction経由で全行動を発行）
  *
- * - 攻撃構築: 1st着弾予測レシーブ → 2nd「低い速攻 vs 高いローリング」＆「左右空きスペース」トス判断 → 3rd技3種選択
- * - 守備連携: プレイヤーのトス高さ(apex.y)とX座標を読み、ネット際ブロッカー寄せ＋後衛ブロック＆ディグ分担
- * - すべての判断傾向・反応遅延・ミス率を外部オブジェクト aiProfile で制御可能
+ * - 攻撃構築: 1st着弾予測レシーブ → 2nd「低い速攻 vs 高いローリング」＆「左右空きスペース」トス判断
+ *           → 3rd 2段階ジャンプ（ATTACK_JUMP）→ 空中 SCISSORS / ROLLING 選択
+ * - 守備連携: プレイヤーのトス高さ(apex.y)とX座標・ジャンプモーションを読み、ネット際ブロッカー寄せ＋後衛カバー
+ * - ブロック1タッチ消費: ワンタッチ後の自陣2ndトスへ即座に移行
  */
 export class CpuBrain {
-  /**
-   * @param {Object} options
-   * @param {'opponent' | 'player'} [options.teamSide='opponent']
-   * @param {{ tekong: import('./Athlete.js').Athlete, feeder: import('./Athlete.js').Athlete, killer: import('./Athlete.js').Athlete }} options.athletes
-   * @param {import('../core/MatchEngine.js').MatchEngine} options.matchEngine
-   * @param {Partial<typeof DEFAULT_AI_PROFILE>} [options.aiProfile]
-   */
   constructor({ teamSide = 'opponent', athletes, matchEngine, aiProfile = {} }) {
     this.teamSide = teamSide;
     this.enemySide = teamSide === 'opponent' ? 'player' : 'opponent';
     this.sideSign = teamSide === 'opponent' ? -1 : 1; // opponent = -Z, player = +Z
     this.athletes = athletes;
     this.matchEngine = matchEngine;
-    this.profile = { ...DEFAULT_AI_PROFILE, ...aiProfile };
+    this.profile = this._mergeProfile(aiProfile);
 
     this._patrolTime = 0;
     this._resetShotMemory();
   }
 
-  /**
-   * 試合中でも外部からAIプロファイルを差し替え可能
-   * @param {Partial<typeof DEFAULT_AI_PROFILE>} nextProfile
-   */
+  _mergeProfile(nextProfile) {
+    const merged = { ...DEFAULT_AI_PROFILE, ...(nextProfile || {}) };
+    merged.attackWeights = normalizeAttackWeights(merged.attackWeights);
+    return merged;
+  }
+
   setProfile(nextProfile) {
-    this.profile = { ...DEFAULT_AI_PROFILE, ...nextProfile };
+    this.profile = this._mergeProfile(nextProfile);
   }
 
   _resetShotMemory() {
@@ -107,21 +114,16 @@ export class CpuBrain {
     this._serveTossRequested = false;
     this._serveKickSent = false;
 
-    // 現飛来球に対するレシーブ計画（ミス判定を1球につき1回だけ決定し不自然なブレを防ぐ）
     this._evaluatedTrajRef = null;
     this._receiveRole = 'tekong';
     this._receiveWillMiss = false;
     this._receiveMissOffset = { x: 0, z: 0 };
 
-    // 2ndトス＆3rdアタックの一貫した連携プラン
     this._tossPlan = null;
     this._attackPlan = null;
+    this._jumpInitiated = false;
   }
 
-  /**
-   * MatchEngine のドメインイベントを購読し、人間らしい反応遅延＆ブロック読みを駆動する
-   * @param {Object} ev
-   */
   onMatchEvent(ev) {
     if (!ev || !ev.type) return;
 
@@ -143,6 +145,7 @@ export class CpuBrain {
         this._evaluatedTrajRef = null;
         this._tossPlan = null;
         this._attackPlan = null;
+        this._jumpInitiated = false;
         break;
 
       case 'BALL_RECEIVED':
@@ -155,8 +158,8 @@ export class CpuBrain {
 
       case 'BALL_TOSSED':
         this._evaluatedTrajRef = null;
+        this._jumpInitiated = false;
         if (ev.team === this.enemySide) {
-          // プレイヤーのトス高さ・X座標を観測してブロック移動計画を予約
           this._blockJumpUsed = false;
           this._blockReactionTimer =
             this.profile.blockReactionDelay * THREE.MathUtils.randFloat(0.8, 1.25);
@@ -166,25 +169,46 @@ export class CpuBrain {
           const readErr = (1 - this.profile.blockReadSkill) * THREE.MathUtils.randFloat(-0.95, 0.95);
           this._blockTargetX = THREE.MathUtils.clamp(trueSpotX + readErr, -2.55, 2.55);
         } else {
-          // 自陣トス完了 → アタックプランをリセットして3タッチ目判断へ
           this._attackPlan = null;
         }
         break;
 
+      case 'ATTACK_JUMPED':
+        // プレイヤーがアタック用ジャンプを開始した瞬間のリアクションブロック読み
+        if (ev.team === this.enemySide && !this._blockJumpUsed) {
+          const sample = this.matchEngine.getBallSample();
+          if (sample && Math.random() < this.profile.blockReadSkill * 0.55) {
+            this._tryReactiveBlockJump(
+              sample.y >= 2.5 ? 'rolling' : 'scissors',
+              sample
+            );
+          }
+        }
+        break;
+
       case 'ATTACK_STARTED':
-        // プレイヤーがアタック動作に入った瞬間のネット際ブロック反応
         if (ev.team === this.enemySide && !this._blockJumpUsed) {
           this._tryReactiveBlockJump(ev.attackType, ev.ballPos);
         }
         break;
 
-      case 'ATTACK_LAUNCHED':
       case 'BLOCK_COLLISION':
+        // 自陣ワンタッチ後は1タッチ消費済み（次が2ndトス）なので素早く反応
+        this._reactionTimer =
+          this.profile.reactionDelay * (ev.blockingTeam === this.teamSide ? 0.45 : 0.9);
+        this._evaluatedTrajRef = null;
+        this._tossPlan = null;
+        this._attackPlan = null;
+        this._jumpInitiated = false;
+        break;
+
+      case 'ATTACK_LAUNCHED':
       case 'NET_HIT':
         this._reactionTimer = this.profile.reactionDelay * THREE.MathUtils.randFloat(0.8, 1.2);
         this._evaluatedTrajRef = null;
         this._tossPlan = null;
         this._attackPlan = null;
+        this._jumpInitiated = false;
         break;
 
       default:
@@ -192,13 +216,6 @@ export class CpuBrain {
     }
   }
 
-  /**
-   * 毎フレーム更新：3人全員の移動制御と MatchEngine へのアクション発行
-   *
-   * @param {number} dt
-   * @param {ReturnType<import('../core/MatchEngine.js').MatchEngine['getSnapshot']>} snap
-   * @param {Object} actorsSnapshot - buildActorsSnapshot() の結果
-   */
   update(dt, snap, actorsSnapshot) {
     if (!snap || dt <= 0) return;
 
@@ -263,7 +280,7 @@ export class CpuBrain {
     const spd = this.profile.moveSpeedScale;
     const targets = {
       tekong: { x: 0, z: this.sideSign * 4.65, speed: 0.72 * spd },
-      feeder: { x: this.sideSign * 1.4, z: this.sideSign * 2.35, speed: 0.76 * spd },
+      feeder: { x: -this.sideSign * 1.4, z: this.sideSign * 2.35, speed: 0.76 * spd },
       killer: {
         x: Math.sin(this._patrolTime * 1.15) * 0.65,
         z: this.sideSign * 0.76,
@@ -277,11 +294,16 @@ export class CpuBrain {
       this._updateOffenseTactics(dt, snap, actorsSnapshot, targets);
     }
 
-    // 5. アタック予備動作中はキラーを打点へ滑らかにホーミング
-    if (snap.pendingAttack && snap.pendingAttack.team === this.teamSide) {
-      const attacker = this.athletes[snap.pendingAttack.role || 'killer'];
+    // 5. ジャンプ滞空・アタック予備動作中はキラーを打点へ滑らかにホーミング
+    const isAttackHoming =
+      (snap.pendingAttack && snap.pendingAttack.team === this.teamSide) ||
+      (snap.pendingJump && snap.pendingJump.team === this.teamSide);
+    if (isAttackHoming) {
+      const role = snap.pendingAttack?.role || snap.pendingJump?.role || 'killer';
+      const attacker = this.athletes[role];
       if (attacker) {
-        const homing = 1 - Math.exp(-10 * dt);
+        const rate = snap.pendingAttack ? 10 : 6;
+        const homing = 1 - Math.exp(-rate * dt);
         attacker.position.x = THREE.MathUtils.lerp(attacker.position.x, snap.ball.x, homing);
         attacker.position.z = THREE.MathUtils.lerp(
           attacker.position.z,
@@ -315,7 +337,7 @@ export class CpuBrain {
   }
 
   /* ========================================================================
-   * 守備AI（プレイヤーのトス高さ＆X座標読みブロック ＋ 後衛ブロック＆ディグ連携）
+   * 守備AI（プレイヤーのトス高さ＆X座標読みブロック ＋ 後衛カバー連携）
    * ======================================================================== */
 
   _updateDefenseTactics(dt, snap, actorsSnapshot, targets) {
@@ -324,14 +346,13 @@ export class CpuBrain {
     const enemyKillerX = enemyActors?.killer?.x ?? 0;
 
     if (snap.touchCount === 0 || snap.touchCount === 1) {
-      // 相手1st/2nd構築中：ネット際ブロッカーは相手キラーの助走位置を軽くマーク
       targets.killer = {
         x: THREE.MathUtils.clamp(enemyKillerX * 0.55, -1.75, 1.75),
         z: this.sideSign * 0.74,
         speed: 0.72 * spd,
       };
       targets.feeder = {
-        x: this.sideSign * 1.35,
+        x: -this.sideSign * 1.35,
         z: this.sideSign * 2.55,
         speed: 0.72 * spd,
       };
@@ -343,17 +364,15 @@ export class CpuBrain {
       return;
     }
 
-    // 相手3タッチ目（トス滞空中）：トス高さとX座標を読んでネット際ブロック＋後衛カバー
     if (snap.touchCount === 2) {
       const sample = snap.ball;
       const isHighToss = this._blockAnticipatedHeight >= 2.65;
 
-      // 1. ブロッカー（killer）：反応遅延経過後にネット際へ寄る
       if (this._blockReactionTimer <= 0) {
         targets.killer = {
           x: this._blockTargetX,
           z: this.sideSign * 0.64,
-          speed: (isHighToss ? 0.94 : 0.82) * spd,
+          speed: (isHighToss ? 0.94 : 0.84) * spd,
         };
       } else {
         targets.killer = {
@@ -363,22 +382,18 @@ export class CpuBrain {
         };
       }
 
-      // 2. 後衛ブロック＆ディグ連携：
-      //    - ブロッカーがストレート側を塞ぐ前提で、テコンはクロス深めへシフト
-      //    - フィーダーは低いトスならタップ（ネット際落とし）警戒で前詰め、高いトスなら中盤強打カバー
       const crossSign = this._blockTargetX >= 0 ? -1 : 1;
       targets.tekong = {
         x: THREE.MathUtils.clamp(crossSign * 1.15, -1.9, 1.9),
-        z: this.sideSign * (isHighToss ? 5.15 : 4.55),
+        z: this.sideSign * (isHighToss ? 5.15 : 4.6),
         speed: 0.84 * spd,
       };
       targets.feeder = {
         x: THREE.MathUtils.clamp(this._blockTargetX * 0.45 + crossSign * 0.35, -1.9, 1.9),
-        z: this.sideSign * (isHighToss ? 2.85 : 2.1),
+        z: this.sideSign * (isHighToss ? 2.9 : 2.3),
         speed: 0.84 * spd,
       };
 
-      // 3. 予測ジャンプ（プレイヤーが高打点ローリングを構えている際、落下頂点付近で先読みブロック）
       if (
         !this._blockJumpUsed &&
         !snap.pendingAttack &&
@@ -401,19 +416,14 @@ export class CpuBrain {
     }
   }
 
-  /**
-   * プレイヤーがアタック動作に入った瞬間のリアクションブロック判定
-   */
   _tryReactiveBlockJump(attackType, ballPos) {
     if (!ballPos) return;
     const killer = this.athletes.killer;
     if (Math.abs(killer.position.z) >= PHYSICS.BLOCK_ZONE_Z) return;
 
-    // 技ごとの読みやすさ補正（ローリングはタメが長く合わせやすい、タップ・速攻は外されやすい）
-    const typeReadFactor =
-      attackType === 'rolling' ? 1.12 : attackType === 'scissors' ? 0.92 : 0.78;
+    const typeReadFactor = attackType === 'rolling' ? 1.12 : 0.92;
     const maxReactDist =
-      (attackType === 'rolling' ? 1.42 : attackType === 'scissors' ? 1.15 : 1.05) *
+      (attackType === 'rolling' ? 1.42 : 1.18) *
       (0.65 + 0.45 * this.profile.blockReadSkill);
 
     if (Math.abs(killer.position.x - ballPos.x) > maxReactDist) return;
@@ -429,7 +439,7 @@ export class CpuBrain {
   }
 
   /* ========================================================================
-   * 攻撃構築AI（1stレシーブ → 2nd戦術トス判断 → 3rdアタック3種選択）
+   * 攻撃構築AI（1stレシーブ → 2nd戦術トス判断 → 3rdジャンプ＆2種アタック）
    * ======================================================================== */
 
   _updateOffenseTactics(dt, snap, actorsSnapshot, targets) {
@@ -438,7 +448,7 @@ export class CpuBrain {
     const traj = snap.trajectory;
     const trajTarget = traj.target;
 
-    // ----- 0タッチ目：1stレシーブ（着弾予測座標へ移動＆3人分担） -----
+    // ----- 0タッチ目：1stレシーブ -----
     if (snap.touchCount === 0) {
       if (this._evaluatedTrajRef !== traj) {
         this._prepareReceivePlan(traj);
@@ -448,7 +458,6 @@ export class CpuBrain {
       const clampedZ =
         this.sideSign * THREE.MathUtils.clamp(Math.abs(trajTarget.z), 0.62, COURT.HALF_LENGTH - 0.2);
 
-      // 反応遅延が終わるまでは旧位置寄りで初動が遅れる
       if (this._reactionTimer <= 0) {
         const destX = THREE.MathUtils.clamp(
           clampedX + (this._receiveWillMiss ? this._receiveMissOffset.x : 0),
@@ -472,10 +481,9 @@ export class CpuBrain {
         targets[this._receiveRole] = { x: cur.x, z: cur.z, speed: 0.35 * spd };
       }
 
-      // レシーブ担当以外の2人は次の2ndトス・3rd助走へ先回りポジショニング
       if (this._receiveRole !== 'feeder') {
         targets.feeder = {
-          x: THREE.MathUtils.clamp(clampedX * 0.25 + this.sideSign * 0.75, -1.75, 1.75),
+          x: THREE.MathUtils.clamp(clampedX * 0.25 - this.sideSign * 0.75, -1.75, 1.75),
           z: this.sideSign * 2.15,
           speed: 0.84 * spd,
         };
@@ -488,13 +496,13 @@ export class CpuBrain {
         };
       }
 
-      // ボールが自陣側で落下してきたらレシーブ発動
       const inOwnCourt = sample.z * this.sideSign > 0.12;
       if (!this._receiveWillMiss && inOwnCourt && sample.vy < 0 && sample.y <= 1.16) {
         const actor = this.athletes[this._receiveRole];
         const distBall = Math.hypot(actor.position.x - sample.x, actor.position.z - sample.z);
         const distSpot = Math.hypot(actor.position.x - trajTarget.x, actor.position.z - trajTarget.z);
-        if (Math.min(distBall, distSpot) <= this.profile.receiveReach) {
+        const effReach = this.profile.receiveReach + actor.getReceiveReachBonus();
+        if (Math.min(distBall, distSpot) <= effReach) {
           this.matchEngine.dispatchAction(
             { type: 'RECEIVE', team: this.teamSide, role: this._receiveRole },
             actorsSnapshot
@@ -504,7 +512,7 @@ export class CpuBrain {
       return;
     }
 
-    // ----- 1タッチ目：2ndトス（「低い速攻 vs 高いローリング」＆「左右空きスペース」判断） -----
+    // ----- 1タッチ目：2ndトス（ブロック1タッチ後の連携にも対応） -----
     if (snap.touchCount === 1) {
       if (!this._tossPlan) {
         this._tossPlan = this._decideTossPlan(actorsSnapshot, trajTarget);
@@ -513,14 +521,12 @@ export class CpuBrain {
       const setterRole = this._tossPlan.setterRole;
       const attackerRole = this._tossPlan.attackerRole;
 
-      // セッターがレシーブ球の落下点へ移動
       targets[setterRole] = {
         x: THREE.MathUtils.clamp(trajTarget.x, -2.55, 2.55),
         z: this.sideSign * THREE.MathUtils.clamp(Math.abs(trajTarget.z), 0.9, 4.8),
-        speed: 0.96 * spd,
+        speed: 0.98 * spd,
       };
 
-      // アタッカーは決定済みトス目標Xへ向けて事前助走（連携感の演出）
       targets[attackerRole] = {
         x: THREE.MathUtils.clamp(this._tossPlan.tossData.targetX, -2.2, 2.2),
         z: this.sideSign * 1.55,
@@ -529,7 +535,7 @@ export class CpuBrain {
 
       const setter = this.athletes[setterRole];
       const dist = Math.hypot(setter.position.x - sample.x, setter.position.z - sample.z);
-      if (sample.vy < 0 && sample.y <= 1.34 && dist <= 1.82) {
+      if (sample.vy < 0 && sample.y <= 1.38 && dist <= 1.9 + setter.getReceiveReachBonus()) {
         this.matchEngine.dispatchAction(
           {
             type: 'TOSS',
@@ -543,7 +549,7 @@ export class CpuBrain {
       return;
     }
 
-    // ----- 2タッチ目：3rdアタック（TAP / SCISSORS / ROLLING 選択＆空きコース射抜き） -----
+    // ----- 2タッチ目：3rdアタック（ジャンプ → 空中 SCISSORS / ROLLING の2段階発動） -----
     if (snap.touchCount === 2 && !snap.pendingAttack) {
       const attackerRole = this._tossPlan?.attackerRole || 'killer';
       const spot = snap.tossTarget || { x: trajTarget.x, z: this.sideSign * 0.98 };
@@ -553,7 +559,6 @@ export class CpuBrain {
         z: this.sideSign * THREE.MathUtils.clamp(Math.abs(spot.z) + 0.16, 0.65, 2.3),
         speed: 0.98 * spd,
       };
-      // 他2人はブロック跳ね返り（フォロー）に備えて中央寄りで待機
       for (const r of ['tekong', 'feeder', 'killer']) {
         if (r === attackerRole) continue;
         targets[r] = {
@@ -569,10 +574,37 @@ export class CpuBrain {
 
       const attacker = this.athletes[attackerRole];
       const dist = Math.hypot(attacker.position.x - sample.x, attacker.position.z - sample.z);
-      const avail = getAttackAvailability(sample.y);
+      const avail = getAttackAvailability(sample.y, attacker.stats);
+      const isAirborne = Boolean(snap.pendingJump && snap.pendingJump.team === this.teamSide);
 
-      if (dist <= 2.2 && sample.vy <= 0.85) {
-        const chosen = this._pickExecutableAttackType(this._attackPlan.preferredType, avail, sample.y);
+      // Step 1: 打点の手前でジャンプ開始（プレイヤーにもブロックタイミングの視覚予告を与える）
+      if (
+        !isAirborne &&
+        !this._jumpInitiated &&
+        dist <= 2.35 &&
+        sample.vy <= 2.4 &&
+        sample.y >= 1.85 &&
+        sample.y <= 4.35
+      ) {
+        this._jumpInitiated = true;
+        this.matchEngine.dispatchAction(
+          { type: 'ATTACK_JUMP', team: this.teamSide, role: attackerRole },
+          actorsSnapshot
+        );
+        return;
+      }
+
+      // Step 2: 空中頂点付近（またはボールが低すぎる場合の緊急打点）でシザース/ローリング発動
+      const readyToStrikeInAir =
+        isAirborne && snap.pendingJump.elapsed >= 0.18 && sample.vy <= 1.25;
+      const emergencyStrike = !isAirborne && sample.vy < 0 && sample.y <= 2.15;
+
+      if (dist <= 2.35 && (readyToStrikeInAir || emergencyStrike)) {
+        const chosen = this._pickExecutableAttackType(
+          this._attackPlan.preferredType,
+          avail,
+          sample.y
+        );
         if (chosen) {
           this.matchEngine.dispatchAction(
             {
@@ -591,20 +623,15 @@ export class CpuBrain {
     }
   }
 
-  /**
-   * 飛来球に対して「誰がレシーブ担当するか」と「強打ミス有無」を1球ごとに決定
-   */
   _prepareReceivePlan(traj) {
     this._evaluatedTrajRef = traj;
     const t = traj.target;
 
-    // 3人の中で「距離＋ポジション適性」が一番良い選手を選出
     let bestRole = 'tekong';
     let bestCost = Infinity;
     for (const role of ['tekong', 'feeder', 'killer']) {
       const a = this.athletes[role];
       const dist = Math.hypot(a.position.x - t.x, a.position.z - t.z);
-      // 役割ごとのわずかな優先度（後方はテコン、中盤はフィーダー、ネット際はキラー）
       const depth = Math.abs(t.z);
       let roleBias = 0;
       if (role === 'tekong' && depth >= 3.2) roleBias = -0.45;
@@ -620,7 +647,6 @@ export class CpuBrain {
 
     this._receiveRole = bestRole;
 
-    // 強打・短滞空・シャットアウトブロックほどレシーブ難度が上がる
     const isHardShot =
       traj.shotType === 'ROLLING' ||
       traj.shotType === 'BLAST_THROUGH' ||
@@ -630,7 +656,6 @@ export class CpuBrain {
     this._receiveWillMiss = Math.random() < effectiveMissRate;
 
     if (this._receiveWillMiss) {
-      // わずかに届かない位置へ追いかけさせることで「飛びついたが届かない」自然な演出に
       const angle = THREE.MathUtils.randFloat(0, Math.PI * 2);
       this._receiveMissOffset = {
         x: Math.cos(angle) * 1.15,
@@ -641,13 +666,9 @@ export class CpuBrain {
     }
   }
 
-  /**
-   * 2ndトス判断：「低い速攻トス vs 高いローリングトス」＋「左右の空きスペース狙い」
-   */
   _decideTossPlan(actorsSnapshot, receiveTarget) {
     const enemyActors = actorsSnapshot?.[this.enemySide];
 
-    // セッターは基本 feeder。ボールが極端に遠い場合は最寄り味方がトスをカバー
     let setterRole = 'feeder';
     const feederDist = Math.hypot(
       this.athletes.feeder.position.x - receiveTarget.x,
@@ -662,7 +683,6 @@ export class CpuBrain {
     }
     const attackerRole = setterRole === 'killer' ? 'feeder' : 'killer';
 
-    // 1. プレイヤーのネット際ブロッカー位置を検出して「逆サイド空きスペース」を算出
     let enemyNetBlockerX = null;
     if (enemyActors) {
       let closestNetZ = Infinity;
@@ -679,22 +699,19 @@ export class CpuBrain {
 
     let targetX;
     if (enemyNetBlockerX !== null && Math.random() < this.profile.openSpaceAwareness) {
-      // ブロッカーがいる側と逆サイドの広いスペースへトスを振る！
       const openSign = enemyNetBlockerX >= 0 ? -1 : 1;
       targetX = openSign * THREE.MathUtils.randFloat(1.05, 1.95);
     } else {
       targetX = THREE.MathUtils.randFloat(-1.65, 1.65);
     }
 
-    // 2. 「高いローリングトス vs 低い速攻トス」の判断
-    //    - 相手ブロッカーが近くにいて読みが強いほど、速攻トスを混ぜてブロックを振り切る
     let highProb = this.profile.highTossPreference;
     if (enemyNetBlockerX !== null && Math.abs(enemyNetBlockerX - targetX) < 1.0) {
       highProb -= 0.24 * this.profile.openSpaceAwareness;
     } else {
       highProb += 0.14 * this.profile.openSpaceAwareness;
     }
-    const chooseHighLob = Math.random() < THREE.MathUtils.clamp(highProb, 0.18, 0.88);
+    const chooseHighLob = Math.random() < THREE.MathUtils.clamp(highProb, 0.22, 0.88);
 
     const tossData = chooseHighLob
       ? {
@@ -707,9 +724,9 @@ export class CpuBrain {
           courseLabel: targetX < -0.5 ? 'LEFT' : targetX > 0.5 ? 'RIGHT' : 'CENTER',
         }
       : {
-          flightTime: THREE.MathUtils.randFloat(0.94, 1.08),
-          peakY: THREE.MathUtils.randFloat(2.15, 2.55),
-          heightRatio: THREE.MathUtils.randFloat(0.24, 0.42),
+          flightTime: THREE.MathUtils.randFloat(0.96, 1.12),
+          peakY: THREE.MathUtils.randFloat(2.25, 2.65),
+          heightRatio: THREE.MathUtils.randFloat(0.28, 0.46),
           targetX,
           targetZ: this.sideSign * 0.88,
           typeLabel: 'CPU QUICK TOSS',
@@ -725,13 +742,12 @@ export class CpuBrain {
   }
 
   /**
-   * 3rdアタック判断：技3種（ROLLING / SCISSORS / TAP）と空き狙いコースを決定
+   * 3rdアタック判断：ROLLING / SCISSORS の2種と空き狙いコースを決定
    */
   _decideAttackPlan(actorsSnapshot, spot) {
     const enemyActors = actorsSnapshot?.[this.enemySide];
     const isHighLob = this._tossPlan ? this._tossPlan.chooseHighLob : true;
 
-    // プレイヤーブロッカーが正面に張り付いているかチェック
     let blockerInFront = false;
     if (enemyActors) {
       for (const role of ['killer', 'feeder', 'tekong']) {
@@ -744,28 +760,19 @@ export class CpuBrain {
       }
     }
 
-    // 技の重み付け（aiProfile.attackWeights ＋ トス高さ＆ブロッカー状況補正）
     const w = { ...this.profile.attackWeights };
     if (!isHighLob) {
       w.rolling = 0;
-      w.scissors *= 1.45;
-      w.tap *= 1.3;
-    }
-    if (blockerInFront && Math.random() < this.profile.openSpaceAwareness) {
-      // ブロックの壁が正面なら、フェイントタップやクロスシザースの比率を上げる
-      w.tap *= 1.9;
-      w.scissors *= 1.25;
+      w.scissors = 1;
+    } else if (blockerInFront && Math.random() < this.profile.openSpaceAwareness) {
+      // 正面にブロックの壁があるときはクロス打ち分けのシザース比率を少し上げる
+      w.scissors *= 1.35;
     }
 
-    const total = w.rolling + w.scissors + w.tap || 1;
-    const r = Math.random() * total;
-    let preferredType = 'scissors';
-    if (r < w.rolling) preferredType = 'rolling';
-    else if (r < w.rolling + w.scissors) preferredType = 'scissors';
-    else preferredType = 'tap';
+    const total = w.rolling + w.scissors || 1;
+    const preferredType = Math.random() * total < w.rolling ? 'rolling' : 'scissors';
 
-    // 空きコース（プレイヤー後衛から一番遠いXレーン）を算出
-    const openLaneX = this._findBestOpenLaneX(enemyActors, preferredType === 'tap' ? 'front' : 'deep');
+    const openLaneX = this._findBestOpenLaneX(enemyActors, 'deep');
     const awareness = this.profile.openSpaceAwareness;
     const randomAim = THREE.MathUtils.randFloat(-0.85, 0.85);
     const aimX = THREE.MathUtils.clamp(
@@ -786,32 +793,18 @@ export class CpuBrain {
     };
   }
 
-  /**
-   * 現在のボール高さで実際に発動可能な技へフォールバック判定
-   */
   _pickExecutableAttackType(preferredType, avail, ballY) {
     if (preferredType === 'rolling') {
-      if (avail.rolling && ballY >= 2.62) return 'rolling';
-      if (avail.scissors && ballY <= 2.45) return 'scissors';
-      if (avail.tap && ballY <= 1.75) return 'tap';
+      if (avail.rolling && ballY >= 2.55) return 'rolling';
+      if (avail.scissors && ballY <= 2.48) return 'scissors';
       return null;
     }
 
-    if (preferredType === 'scissors') {
-      if (avail.scissors && ballY <= 2.95 && ballY >= 1.75) return 'scissors';
-      if (avail.tap && ballY <= 1.7) return 'tap';
-      return null;
-    }
-
-    // tap 狙いは 1.55m〜2.35m の落としやすい高さで発動
-    if (avail.tap && ballY <= 2.35) return 'tap';
-    if (avail.scissors && ballY <= 2.1) return 'scissors';
+    if (avail.scissors && ballY <= 3.15 && ballY >= 1.5) return 'scissors';
+    if (avail.rolling && ballY >= 2.65) return 'rolling';
     return null;
   }
 
-  /**
-   * 敵コート（プレイヤー側）を左右5レーンに分割し、最も相手選手から遠い空きスペースXを返す
-   */
   _findBestOpenLaneX(enemyActors, depthZone = 'deep') {
     const candidates = [-2.35, -1.25, 0, 1.25, 2.35];
     if (!enemyActors) {

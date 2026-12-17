@@ -65,10 +65,12 @@ export const TOSS = Object.freeze({
   TARGET_X_MAX: 2.2,
 });
 
+/**
+ * アタック2種定義（TAP廃止・SCISSORS / ROLLING のみ）
+ */
 export const ATTACKS = Object.freeze({
-  TAP: { minHeight: 1.2, maxHeight: 2.8, flightTime: 0.95 },
-  SCISSORS: { minHeight: 1.6, maxHeight: 3.2, flightTime: 0.62 },
-  ROLLING: { minHeight: 2.5, maxHeight: 4.5, flightTime: 0.44 },
+  SCISSORS: { minHeight: 1.45, maxHeight: 3.85, flightTime: 0.6 },
+  ROLLING: { minHeight: 2.5, maxHeight: 4.95, flightTime: 0.44 },
 });
 
 /**
@@ -77,7 +79,7 @@ export const ATTACKS = Object.freeze({
 export const STAT_KEYS = Object.freeze(['POW', 'JMP', 'SPD', 'FLX']);
 
 /**
- * QTE 許容幅の基準定数（Phase 2 / 3 のタイミング判定と共通使用）
+ * QTE 許容幅の基準定数（タイミング判定と共通使用）
  */
 export const QTE = Object.freeze({
   FLX_BASE_STAT: 65,
@@ -90,9 +92,10 @@ export const ANIM_STATES = Object.freeze({
   RUN: 'Run',
   RECEIVE: 'Receive',
   TOSS: 'Toss',
-  TAP: 'Tap',
+  JUMP: 'Jump',
   SCISSORS: 'Scissors',
   ROLLING: 'Rolling',
   BLOCK: 'Block',
   SERVE: 'Serve',
+  TAP: 'Tap', // モデル互換維持用（試合中未使用）
 });

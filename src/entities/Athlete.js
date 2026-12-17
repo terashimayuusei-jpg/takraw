@@ -53,7 +53,7 @@ function normalizeAppearance(raw = {}) {
  *
  * 4ステータス反映マッピング:
  * - POW: 球速・サーブ威力・ブロック突破力
- * - JMP: 跳躍時の追加空中リフトとブロック最高到達点
+ * - JMP: 跳躍時の追加空中リフト（アタックジャンプ含む）とブロック最高到達点
  * - SPD: 最大移動速度・初動加速度・ブロック寄り速度
  * - FLX: Reflex（QTEタイミング許容幅・レシーブ安定性・トス精度）
  */
@@ -84,6 +84,7 @@ export class Athlete {
 
     this.animCycle = Math.random();
     this.action = null;
+    this._customJumpElev = 0;
 
     this._syncTransform();
   }
@@ -164,8 +165,19 @@ export class Athlete {
     return THREE.MathUtils.clamp((1 - flx / 100) * 0.6, 0.03, 0.44);
   }
 
+  isAirborne() {
+    if (!this.action) return false;
+    return (
+      this.action.state === ANIM_STATES.JUMP ||
+      this.action.state === ANIM_STATES.BLOCK ||
+      this.action.state === ANIM_STATES.SCISSORS ||
+      this.action.state === ANIM_STATES.ROLLING
+    );
+  }
+
   getTotalJumpElevation() {
-    const baseElev = this.model ? this.model.getJumpElevation() : 0;
+    const modelElev = this.model ? this.model.getJumpElevation() : 0;
+    const baseElev = Math.max(modelElev, this._customJumpElev);
     const liftRatio = THREE.MathUtils.clamp(baseElev / 0.85, 0, 1.25);
     return Math.max(0, baseElev + this.getJumpLiftBonus() * liftRatio);
   }
@@ -178,6 +190,7 @@ export class Athlete {
     this.position.set(x, 0, z);
     this.velocity.set(0, 0, 0);
     this.action = null;
+    this._customJumpElev = 0;
     this._syncTransform();
   }
 
@@ -189,6 +202,9 @@ export class Athlete {
       moveX,
       moveZ,
     };
+    if (state !== ANIM_STATES.JUMP) {
+      this._customJumpElev = 0;
+    }
   }
 
   updateByPlayerInput(moveVec, dt, lookTarget = null) {
@@ -210,6 +226,7 @@ export class Athlete {
     if (this.action) {
       this._stepAction(dt);
     } else {
+      this._customJumpElev = 0;
       const targetVx = normX * maxSpeed;
       const targetVz = normZ * maxSpeed;
       const alpha = 1 - Math.exp(-accel * dt);
@@ -235,6 +252,7 @@ export class Athlete {
     if (this.action) {
       this._stepAction(dt);
     } else {
+      this._customJumpElev = 0;
       const dx = targetX - this.position.x;
       const dz = targetZ - this.position.z;
       const dist = Math.hypot(dx, dz);
@@ -273,10 +291,29 @@ export class Athlete {
     }
 
     this.velocity.multiplyScalar(Math.exp(-8 * dt));
-    this.model.setAnimation(act.state, progress);
+
+    if (act.state === ANIM_STATES.JUMP) {
+      // アタック用2段階ジャンプ：滑らかな滞空カーブ（頂点でわずかに滞留するハングタイム演出）
+      const arc = Math.pow(Math.sin(progress * Math.PI), 0.78);
+      this._customJumpElev = arc * 0.92;
+      // モデルが専用 Jump ステートを持たない場合でも崩れないよう、予備跳躍ポーズへフォールバック可能にする
+      const hasJumpPose =
+        typeof this.model?.hasAnimation === 'function' ? this.model.hasAnimation(ANIM_STATES.JUMP) : false;
+      if (hasJumpPose) {
+        this.model.setAnimation(ANIM_STATES.JUMP, progress);
+      } else {
+        // SCISSORS 予備跳躍フェーズ（0.08〜0.34）を滞空ポーズとして適用し、モデル側のリフト重複を打ち消す
+        const poseP = 0.08 + Math.sin(progress * Math.PI) * 0.24;
+        this.model.setAnimation(ANIM_STATES.SCISSORS, poseP);
+      }
+    } else {
+      this._customJumpElev = 0;
+      this.model.setAnimation(act.state, progress);
+    }
 
     if (act.elapsed >= act.duration) {
       this.action = null;
+      this._customJumpElev = 0;
     }
   }
 
@@ -323,9 +360,19 @@ export class Athlete {
   }
 
   _syncTransform() {
-    const baseElev = this.model ? this.model.getJumpElevation() : 0;
-    const liftRatio = THREE.MathUtils.clamp(baseElev / 0.8, 0, 1.25);
-    const extraY = Math.max(0, this.getJumpLiftBonus() * liftRatio);
+    const modelElev = this.model ? this.model.getJumpElevation() : 0;
+    const isCustomJump = this.action && this.action.state === ANIM_STATES.JUMP;
+
+    let extraY = 0;
+    if (isCustomJump) {
+      // モデル自身の垂直オフセット分を差し引き、純粋に _customJumpElev + JMPボーナス で滑らかに浮かせる
+      const liftRatio = THREE.MathUtils.clamp(this._customJumpElev / 0.8, 0, 1.25);
+      const targetElev = Math.max(0, this._customJumpElev + this.getJumpLiftBonus() * liftRatio);
+      extraY = Math.max(0, targetElev - modelElev);
+    } else {
+      const liftRatio = THREE.MathUtils.clamp(modelElev / 0.8, 0, 1.25);
+      extraY = Math.max(0, this.getJumpLiftBonus() * liftRatio);
+    }
 
     this.root.position.set(this.position.x, this.position.y + extraY, this.position.z);
     this.root.rotation.set(0, this.yaw, 0);

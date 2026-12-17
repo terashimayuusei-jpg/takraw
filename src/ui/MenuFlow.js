@@ -2,9 +2,9 @@
  * SEPAK TAKRAW 3D — Broadcast-Grade Sports Menu Flow & Persistent Save Manager
  *
  * 画面構成:
- *  - title  : 3Dライブ背景を活かす左レール型タイトル＋中継ティッカー
+ *  - title  : 3Dライブ背景を活かす左レール型タイトル＋中継ティッカー＋操作ガイド
  *  - tour   : 6カ国ワールドツアー（各国SVGフラッグ・攻略スカウティング・3選手比較）
- *  - team   : タップ式ハーフコート戦術図＋リアルタイムSVG5角形レーダーチャート育成
+ *  - team   : タップ式ハーフコート戦術図＋リアルタイムSVG4軸レーダーチャート育成
  *  - result : スポーツ中継フルタイム・スコアボード＆EXP精算画面
  */
 
@@ -145,7 +145,6 @@ function svgFlag(countryCode, accentColor, trimColor) {
         <rect y="8" width="36" height="8" fill="#2D2A4A"/>
       </svg>`;
   }
-  // ローカル大会・その他国向けジオメトリック・クレスト
   return `
     <svg class="st-flag-svg" viewBox="0 0 36 24" aria-hidden="true">
       <rect width="36" height="24" fill="#141820"/>
@@ -232,15 +231,6 @@ function svgRadarChart(currentStats, previewStats, hasPending) {
 }
 
 export class MenuFlow {
-  /**
-   * @param {Object} options
-   * @param {Array<Object>} options.characters - characters.json の characters 配列
-   * @param {Array<Object>} options.stages - stages.json の stages 配列
-   * @param {(payload: { stage: Object, lineupCharacters: Object }) => void} options.onStartMatch
-   * @param {(lineupCharacters: Object) => void} [options.onLineupChanged]
-   * @param {() => void} [options.onReturnToMenu]
-   * @param {(screen: string | null) => void} [options.onScreenChanged]
-   */
   constructor({
     characters = [],
     stages = [],
@@ -276,12 +266,12 @@ export class MenuFlow {
   }
 
   /* ========================================================================
-   * セーブデータ（localStorage 自動保存・読込・初期化）
+   * セーブデータ（localStorage 自動保存・読込・マイグレーション・初期化）
    * ======================================================================== */
 
   _emptyStatBlock() {
-  return { POW: 0, JMP: 0, SPD: 0, FLX: 0 };
-}
+    return { POW: 0, JMP: 0, SPD: 0, FLX: 0 };
+  }
 
   _createDefaultSave() {
     const defaultUnlocked = this.characters
@@ -294,7 +284,7 @@ export class MenuFlow {
     };
 
     return {
-      version: 1,
+      version: 2,
       exp: INITIAL_BONUS_EXP,
       highestUnlockedStageIndex: 0,
       clearedStageIds: [],
@@ -347,19 +337,25 @@ export class MenuFlow {
         )
       );
 
-      statUpgrades[cid] = {
-  POW: Math.max(0, Number(ups.POW) || 0),
-  JMP: Math.max(0, Number(ups.JMP) || 0),
-  SPD: Math.max(0, Number(ups.SPD) || 0),
-  FLX: Math.max(
-    0,
-    Number(ups.FLX) ||
-      Math.round(((Number(ups.TEC) || 0) + (Number(ups.SRV) || 0)) * 0.5)
-  ),
-};
+      const statUpgrades = {};
+      if (parsed.statUpgrades && typeof parsed.statUpgrades === 'object') {
+        for (const [cid, ups] of Object.entries(parsed.statUpgrades)) {
+          if (!this.charMap.has(cid) || !ups || typeof ups !== 'object') continue;
+          statUpgrades[cid] = {
+            POW: Math.max(0, Number(ups.POW) || 0),
+            JMP: Math.max(0, Number(ups.JMP) || 0),
+            SPD: Math.max(0, Number(ups.SPD) || 0),
+            FLX: Math.max(
+              0,
+              Number(ups.FLX) ||
+                Math.round(((Number(ups.TEC) || 0) + (Number(ups.SRV) || 0)) * 0.5)
+            ),
+          };
+        }
+      }
 
       return {
-        version: 1,
+        version: 2,
         exp: Math.max(0, Math.floor(Number(parsed.exp) || 0)),
         highestUnlockedStageIndex,
         clearedStageIds,
@@ -485,7 +481,6 @@ export class MenuFlow {
       points: 0,
       rolling: 0,
       scissors: 0,
-      tap: 0,
       block: 0,
       ace: 0,
     };
@@ -502,11 +497,10 @@ export class MenuFlow {
       this.saveData.records.wins += 1;
       earnedBase = baseExp;
       techBonus =
-        pStats.rolling * 18 +
-        pStats.scissors * 12 +
-        pStats.tap * 10 +
-        pStats.block * 22 +
-        pStats.ace * 20;
+        (pStats.rolling || 0) * 18 +
+        (pStats.scissors || 0) * 14 +
+        (pStats.block || 0) * 22 +
+        (pStats.ace || 0) * 20;
 
       if (snapshot.sets?.opponent === 0) {
         straightBonus = 60;
@@ -536,7 +530,7 @@ export class MenuFlow {
     } else {
       this.saveData.records.losses += 1;
       earnedBase = Math.round(baseExp * 0.35);
-      techBonus = pStats.points * 3;
+      techBonus = (pStats.points || 0) * 3;
     }
 
     const totalExp = earnedBase + techBonus + firstClearBonus + straightBonus;
@@ -672,6 +666,44 @@ export class MenuFlow {
     };
   }
 
+  _showControlsModal() {
+    this.modalEl.innerHTML = `
+      <div class="st-modal-card st-controls-card">
+        <div class="st-modal-kicker" style="color:#C6F91F">MATCH CONTROLS // HOW TO PLAY</div>
+        <div class="st-modal-title">操作ガイド</div>
+        <div class="st-ctrl-list">
+          <div class="st-ctrl-row">
+            <strong>SERVE（上スワイプ）</strong>
+            <span>画面タップで右前衛からトス要求 → ボールが来たら<strong>上へスワイプ</strong>してコース＆威力指定で発射。</span>
+          </div>
+          <div class="st-ctrl-row">
+            <strong>SERVE RECEIVE（画面タップ）</strong>
+            <span>相手サーブ飛来中に<strong>タイミングよく画面タップ</strong>（PC: SPACE / J）。FLXが高いほど許容幅が拡大。</span>
+          </div>
+          <div class="st-ctrl-row">
+            <strong>2nd TOSS（スワイプ）</strong>
+            <span>右画面を<strong>上へスワイプ</strong>（短＝速攻 / 長＝高トス、左右でコース振り分け）。</span>
+          </div>
+          <div class="st-ctrl-row">
+            <strong>3rd ATTACK（2段階ジャンプ）</strong>
+            <span>中央の<strong>「ジャンプ」</strong>（K / SPACE）で跳躍 → 滞空中に<strong>「シザース」</strong>（J）または2.5m以上で<strong>「ローリング」</strong>（L）。</span>
+          </div>
+          <div class="st-ctrl-row">
+            <strong>DEFENSE &amp; BLOCK</strong>
+            <span>左スティック（WASD）で移動。ネット際で<strong>ブロック</strong>（L）。ワンタッチは自陣1タッチ消費として即2ndトスへ移行。</span>
+          </div>
+        </div>
+        <div class="st-modal-actions">
+          <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="close">OK</button>
+        </div>
+      </div>
+    `;
+    this.modalEl.classList.remove('is-hidden');
+    this.modalEl.querySelector('[data-action="close"]').onclick = () => {
+      this.modalEl.classList.add('is-hidden');
+    };
+  }
+
   _renderCurrentScreen() {
     switch (this.currentScreen) {
       case 'title':
@@ -771,9 +803,14 @@ export class MenuFlow {
               <span>RECORD</span>
               <strong>${this.saveData.records.wins}W - ${this.saveData.records.losses}L</strong>
             </div>
-            <button type="button" class="st-link-danger" data-action="reset-save">
-              RESET SAVE
-            </button>
+            <div class="st-foot-links">
+              <button type="button" class="st-link-info" data-action="show-controls">
+                CONTROLS
+              </button>
+              <button type="button" class="st-link-danger" data-action="reset-save">
+                RESET SAVE
+              </button>
+            </div>
           </div>
         </div>
 
@@ -809,6 +846,9 @@ export class MenuFlow {
     this.overlayEl.querySelector('[data-action="go-team"]').onclick = () => this.showScreen('team');
     this.overlayEl.querySelector('[data-action="go-online"]').onclick = () => {
       this.showToast('ONLINE MATCH — STEP 12 で解放予定', '#E8B931');
+    };
+    this.overlayEl.querySelector('[data-action="show-controls"]').onclick = () => {
+      this._showControlsModal();
     };
     this.overlayEl.querySelector('[data-action="reset-save"]').onclick = () => {
       this._showConfirmModal(
@@ -1011,7 +1051,7 @@ export class MenuFlow {
   }
 
   /* ========================================================================
-   * 3. チーム編成＆レベリング画面（ハーフコート戦術図＋5角形レーダーチャート）
+   * 3. チーム編成＆レベリング画面（ハーフコート戦術図＋4軸レーダーチャート）
    * ======================================================================== */
 
   _renderTeamScreen() {
@@ -1025,7 +1065,7 @@ export class MenuFlow {
     const hasPending = STAT_KEYS.some((k) => this.pendingDeltas[k] > 0);
     const curOvr = this.calcOvr(currentStats);
     const prevOvr = this.calcOvr(previewStats);
-    // ハーフコート戦術図上の3ポジションノード
+
     const courtNodesHtml = ROLES.map((role) => {
       const cid = this.saveData.lineup[role];
       const ch = this.charMap.get(cid);
@@ -1049,7 +1089,6 @@ export class MenuFlow {
       `;
     }).join('');
 
-    // 選択中ロールの候補選手リスト
     const roleCandidates = this.characters.filter((c) => c.role === activeRole);
     const candidateListHtml = roleCandidates
       .map((c) => {
@@ -1088,7 +1127,7 @@ export class MenuFlow {
       })
       .join('');
 
-    // 5ステータス強化行
+    // 4ステータス強化行（POW / JMP / SPD / FLX）
     const statRowsHtml = STAT_KEYS.map((key) => {
       const meta = STAT_META[key];
       const cur = currentStats[key];
@@ -1386,9 +1425,9 @@ export class MenuFlow {
             <div class="st-res-panel">
               <div class="st-block-label">MATCH STATISTICS</div>
               <div class="st-kv"><span>TOTAL POINTS</span><strong>${ps.points ?? 0}</strong></div>
-              <div class="st-kv"><span>ROLLING SPIKE</span><strong>${ps.rolling ?? 0}</strong></div>
-              <div class="st-kv"><span>SCISSORS / TAP</span><strong>${ps.scissors ?? 0} / ${ps.tap ?? 0}</strong></div>
-              <div class="st-kv"><span>STUFF BLOCK / ACE</span><strong>${ps.block ?? 0} / ${ps.ace ?? 0}</strong></div>
+              <div class="st-kv"><span>ROLLING / SCISSORS</span><strong>${ps.rolling ?? 0} / ${ps.scissors ?? 0}</strong></div>
+              <div class="st-kv"><span>STUFF BLOCK</span><strong>${ps.block ?? 0}</strong></div>
+              <div class="st-kv"><span>SERVE ACE</span><strong>${ps.ace ?? 0}</strong></div>
             </div>
 
             <div class="st-res-panel">
@@ -1515,7 +1554,6 @@ export class MenuFlow {
           rgba(8, 10, 14, 0.9);
       }
 
-      /* タイトル画面だけは全面暗幕＆ブラーを排し、右側の3D生映像を見せる */
       #st-menu-overlay[data-screen="title"] {
         background:
           linear-gradient(
@@ -1539,7 +1577,6 @@ export class MenuFlow {
       }
       .st-enter { animation: stSlideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
 
-      /* 共通ボタン */
       .st-btn {
         appearance: none;
         border: 1px solid transparent;
@@ -1599,9 +1636,7 @@ export class MenuFlow {
         flex-shrink: 0;
       }
 
-      /* ================================================================
-       * 1. TITLE SCREEN
-       * ================================================================ */
+      /* 1. TITLE SCREEN */
       .st-title-stage {
         position: relative;
         width: 100%;
@@ -1747,6 +1782,11 @@ export class MenuFlow {
         padding-top: 4px;
         border-top: 1px solid var(--st-line);
       }
+      .st-foot-links {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
       .st-record-line {
         display: flex;
         align-items: baseline;
@@ -1757,7 +1797,7 @@ export class MenuFlow {
         color: var(--st-muted);
       }
       .st-record-line strong { font-size: 16px; color: var(--st-ink); }
-      .st-link-danger {
+      .st-link-info, .st-link-danger {
         background: none;
         border: none;
         padding: 3px 0;
@@ -1765,12 +1805,13 @@ export class MenuFlow {
         font-size: 12px;
         font-weight: 700;
         letter-spacing: 0.14em;
-        color: var(--st-muted);
         cursor: pointer;
       }
+      .st-link-info { color: var(--st-gold); }
+      .st-link-info:hover { color: var(--st-volt); }
+      .st-link-danger { color: var(--st-muted); }
       .st-link-danger:hover { color: var(--st-red); }
 
-      /* タイトル画面・右側ライブHUD（3Dコートの視界を塞がないミニマル表示） */
       .st-title-live-hud {
         align-self: flex-start;
         display: flex;
@@ -1834,7 +1875,6 @@ export class MenuFlow {
         color: var(--st-ink);
       }
 
-      /* 下部スポーツ中継ティッカー */
       .st-broadcast-ticker {
         position: absolute;
         left: 0;
@@ -1871,9 +1911,7 @@ export class MenuFlow {
       .st-sep { opacity: 0.35; }
       .st-ticker-right { color: var(--st-muted); font-size: 11px; }
 
-      /* ================================================================
-       * 共通サブ画面ヘッダー・シェル
-       * ================================================================ */
+      /* 共通サブ画面ヘッダー・シェル */
       .st-page-shell {
         width: 100%;
         max-width: 1120px;
@@ -1964,9 +2002,7 @@ export class MenuFlow {
       }
       .st-block-label span { font-family: var(--st-font-body); font-size: 10px; font-weight: 500; }
 
-      /* ================================================================
-       * 2. WORLD TOUR SCREEN
-       * ================================================================ */
+      /* 2. WORLD TOUR SCREEN */
       .st-tour-layout {
         flex: 1;
         min-height: 0;
@@ -2063,7 +2099,6 @@ export class MenuFlow {
       }
       .st-diff-bars i.is-on { background: var(--st-gold); }
 
-      /* 右側スカウティングボード */
       .st-scout-panel {
         background: var(--st-panel);
         border: 1px solid var(--st-line);
@@ -2156,9 +2191,7 @@ export class MenuFlow {
       .st-reward-item.is-unlock strong { color: var(--st-volt); }
       .st-scout-cta { margin-top: auto; padding-top: 4px; }
 
-      /* ================================================================
-       * 3. TEAM & TRAINING SCREEN
-       * ================================================================ */
+      /* 3. TEAM & TRAINING SCREEN */
       .st-team-layout {
         flex: 1;
         min-height: 0;
@@ -2176,7 +2209,6 @@ export class MenuFlow {
         min-height: 0;
       }
 
-      /* ハーフコート戦術図 */
       .st-court-box {
         position: relative;
         height: 128px;
@@ -2216,7 +2248,6 @@ export class MenuFlow {
         box-shadow: 0 0 0 1px var(--role-color);
         transform: translate(-50%, -50%) scale(1.04);
       }
-      /* 右アタッカー（KL）・左トサー（FD） */
       .st-node-feeder { left: 26%; top: 38%; }
       .st-node-killer { left: 74%; top: 38%; }
       .st-node-tekong { left: 50%; top: 76%; }
@@ -2247,7 +2278,6 @@ export class MenuFlow {
         color: var(--st-gold);
       }
 
-      /* 候補選手リスト */
       .st-roster-wrap {
         flex: 1;
         min-height: 0;
@@ -2312,7 +2342,6 @@ export class MenuFlow {
         color: var(--st-gold);
       }
 
-      /* 右側：選手詳細＋レーダーチャート＋能力強化 */
       .st-profile-head {
         display: flex;
         align-items: flex-start;
@@ -2394,7 +2423,7 @@ export class MenuFlow {
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        gap: 7px;
+        gap: 9px;
       }
       .st-train-row {
         display: grid;
@@ -2458,9 +2487,7 @@ export class MenuFlow {
       .st-train-cost strong { color: var(--st-gold); font-family: var(--st-font-display); font-size: 14px; }
       .st-train-actions { display: flex; gap: 6px; }
 
-      /* ================================================================
-       * 4. RESULT SCREEN（中継フルタイムボード）
-       * ================================================================ */
+      /* 4. RESULT SCREEN */
       .st-result-stage {
         width: 100%;
         height: 100%;
@@ -2622,7 +2649,7 @@ export class MenuFlow {
         border-bottom: 2px solid var(--st-gold);
       }
 
-      /* モーダル・トースト */
+      /* モーダル・操作ガイド・トースト */
       #st-modal-backdrop {
         position: fixed;
         inset: 0;
@@ -2640,6 +2667,40 @@ export class MenuFlow {
         background: var(--st-panel);
         border: 1px solid var(--st-line-strong);
         border-top: 3px solid var(--st-red);
+        color: var(--st-ink);
+      }
+      .st-controls-card {
+        max-width: 520px;
+        max-height: 90vh;
+        overflow-y: auto;
+        border-top-color: var(--st-volt);
+      }
+      .st-ctrl-list {
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+        margin: 8px 0 14px;
+      }
+      .st-ctrl-row {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 6px 9px;
+        background: var(--st-panel-2);
+        border-left: 2px solid var(--st-gold);
+        font-size: 11px;
+        line-height: 1.45;
+        color: #CBD1DC;
+      }
+      .st-ctrl-row strong {
+        font-family: var(--st-font-display);
+        font-size: 12.5px;
+        letter-spacing: 0.08em;
+        color: var(--st-gold);
+      }
+      .st-ctrl-row span strong {
+        font-family: var(--st-font-body);
+        font-size: 11px;
         color: var(--st-ink);
       }
       .st-modal-kicker {
@@ -2682,7 +2743,6 @@ export class MenuFlow {
       #st-menu-toast.is-visible { opacity: 1; transform: translateX(0); }
       .st-toast-bar { width: 4px; height: 16px; display: block; }
 
-      /* スマホ横持ち小型画面（高さ430px以下）最適化 */
       @media (max-height: 430px) {
         .st-title-rail { gap: 10px; }
         .st-nav-item { padding: 8px 12px; }
