@@ -1,13 +1,12 @@
 import * as THREE from 'three';
-import { ANIM_STATES, COURT } from '../config.js';
+import { ANIM_STATES, COURT, QTE } from '../config.js';
 import { AthleteModelAdapter } from './AthleteModelAdapter.js';
 
 const DEFAULT_STATS = Object.freeze({
   POW: 65,
   JMP: 65,
   SPD: 65,
-  TEC: 65,
-  SRV: 65,
+  FLX: 65,
 });
 
 function parseColorValue(val, fallback) {
@@ -20,6 +19,20 @@ function parseColorValue(val, fallback) {
     }
   }
   return fallback;
+}
+
+function normalizeStats(raw = {}, base = DEFAULT_STATS) {
+  const flxFallback =
+    raw.FLX ??
+    (raw.TEC != null && raw.SRV != null
+      ? Math.round((raw.TEC + raw.SRV) / 2)
+      : raw.TEC ?? raw.SRV ?? base.FLX ?? 65);
+  return {
+    POW: THREE.MathUtils.clamp(Number(raw.POW ?? base.POW ?? 65) || 65, 1, 99),
+    JMP: THREE.MathUtils.clamp(Number(raw.JMP ?? base.JMP ?? 65) || 65, 1, 99),
+    SPD: THREE.MathUtils.clamp(Number(raw.SPD ?? base.SPD ?? 65) || 65, 1, 99),
+    FLX: THREE.MathUtils.clamp(Number(flxFallback) || 65, 1, 99),
+  };
 }
 
 function normalizeAppearance(raw = {}) {
@@ -38,24 +51,13 @@ function normalizeAppearance(raw = {}) {
 /**
  * セパタクロー選手エンティティ（3人×2チームで共通使用）
  *
- * ステータス反映マッピング:
- * - SPD: 最大移動速度・初動加速度・ネット際ブロック寄り速度
- * - JMP: 跳躍時の追加空中リフト（見た目＆最高打点）とブロック最高到達点
- * - TEC: レシーブ有効リーチ補正＆トス精度（散らばり軽減）
- * - POW: Trajectory 側の球速＆ブロック突破力へ連携
- * - SRV: Trajectory 側のサーブ球速＆変化量へ連携
+ * 4ステータス反映マッピング:
+ * - POW: 球速・サーブ威力・ブロック突破力
+ * - JMP: 跳躍時の追加空中リフトとブロック最高到達点
+ * - SPD: 最大移動速度・初動加速度・ブロック寄り速度
+ * - FLX: Reflex（QTEタイミング許容幅・レシーブ安定性・トス精度）
  */
 export class Athlete {
-  /**
-   * @param {Object} config
-   * @param {string} config.id
-   * @param {string} [config.name]
-   * @param {'tekong' | 'feeder' | 'killer'} config.role
-   * @param {'player' | 'opponent'} config.teamSide
-   * @param {{ x: number, z: number }} config.homePosition
-   * @param {Partial<typeof DEFAULT_STATS>} [config.stats]
-   * @param {Object} [config.appearance]
-   */
   constructor(config) {
     this.id = config.id || 'athlete';
     this.name = config.name || this.id.toUpperCase();
@@ -67,7 +69,7 @@ export class Athlete {
       config.homePosition?.z ?? (this.teamSide === 'player' ? 3.5 : -3.5)
     );
 
-    this.stats = { ...DEFAULT_STATS, ...(config.stats || {}) };
+    this.stats = normalizeStats(config.stats || {}, DEFAULT_STATS);
     this.appearance = normalizeAppearance(config.appearance);
 
     this.root = new THREE.Group();
@@ -81,15 +83,11 @@ export class Athlete {
     this.yaw = this.teamSide === 'player' ? Math.PI : 0;
 
     this.animCycle = Math.random();
-    this.action = null; // { state, duration, elapsed, moveX, moveZ }
+    this.action = null;
 
     this._syncTransform();
   }
 
-  /**
-   * 試合開始前・ステージ切替時に選手ステータスと外見を一括更新
-   * @param {{ id?: string, name?: string, stats?: Object, appearance?: Object }} data
-   */
   applyCharacterData(data) {
     if (!data) return;
     if (data.id) this.id = data.id;
@@ -103,7 +101,7 @@ export class Athlete {
   }
 
   setStats(nextStats) {
-    this.stats = { ...DEFAULT_STATS, ...this.stats, ...(nextStats || {}) };
+    this.stats = normalizeStats(nextStats || {}, this.stats);
   }
 
   setAppearance(nextAppearance) {
@@ -117,69 +115,59 @@ export class Athlete {
   }
 
   /* ========================================================================
-   * 5ステータス → 試合中体感パラメータ変換ゲッター群
+   * 4ステータス → 試合中体感パラメータ変換ゲッター群
    * ======================================================================== */
 
-  /**
-   * SPD → 移動・ブロック寄り最大速度 (m/s)
-   * SPD 50 ≒ 4.35 m/s / SPD 75 ≒ 5.15 m/s / SPD 95 ≒ 5.80 m/s
-   */
   getMoveSpeed() {
     const spd = THREE.MathUtils.clamp(this.stats.SPD || 65, 30, 100);
     return 2.75 + (spd / 100) * 3.2;
   }
 
-  /**
-   * SPD → 切り返し・初動レスポンス係数（高いほどブロック寄せや急反転が鋭い）
-   */
   getAccelerationRate() {
     const spd = THREE.MathUtils.clamp(this.stats.SPD || 65, 30, 100);
     return 7.5 + (spd / 100) * 9.5;
   }
 
-  /**
-   * JMP → ジャンプモーション時の追加空中リフト上限 (m)
-   * JMP 50 ≒ -0.06m / JMP 70 ≒ +0.08m / JMP 95 ≒ +0.34m
-   * → 韓国(JMP 93)やタイ(JMP 93)が物理的にも視覚的にも頭一つ高く跳ぶ！
-   */
   getJumpLiftBonus() {
     const jmp = THREE.MathUtils.clamp(this.stats.JMP || 65, 30, 100);
     return THREE.MathUtils.clamp(((jmp - 58) / 42) * 0.34, -0.08, 0.36);
   }
 
-  /**
-   * JMP → ネット際ブロック到達高さの基準ピーク (m)
-   */
   getBlockPeakHeight() {
     const jmpNorm = THREE.MathUtils.clamp((this.stats.JMP || 65) / 100, 0.3, 1);
     return 2.22 + jmpNorm * 0.98;
   }
 
   /**
-   * TEC → レシーブ有効リーチ補正 (m)
-   * TEC 50 ≒ -0.10m / TEC 75 ≒ +0.12m / TEC 95 ≒ +0.30m
+   * FLX（Reflex）→ QTE タイミング許容幅の倍率
+   * FLX 50 ≒ 0.85x / FLX 65 ≒ 1.00x / FLX 95 ≒ 1.35x
+   */
+  getQteWindowScale() {
+    const flx = THREE.MathUtils.clamp(this.stats.FLX || QTE.FLX_BASE_STAT, 30, 99);
+    const scale = 1.0 + ((flx - QTE.FLX_BASE_STAT) / 34) * 0.36;
+    return THREE.MathUtils.clamp(scale, QTE.MIN_WINDOW_SCALE, QTE.MAX_WINDOW_SCALE);
+  }
+
+  /**
+   * FLX → レシーブ有効リーチ補正 (m)
    */
   getReceiveReachBonus() {
-    const tec = THREE.MathUtils.clamp(this.stats.TEC || 65, 30, 100);
-    return THREE.MathUtils.clamp(((tec - 60) / 40) * 0.3, -0.14, 0.32);
+    const flx = THREE.MathUtils.clamp(this.stats.FLX || 65, 30, 100);
+    return THREE.MathUtils.clamp(((flx - 60) / 40) * 0.28, -0.14, 0.3);
   }
 
   /**
-   * TEC → トスのブレ半径 (m)（高いほど狙った打点へピタリと上がる）
+   * FLX → トスのブレ半径 (m)
    */
   getTossScatterRadius() {
-    const tec = THREE.MathUtils.clamp(this.stats.TEC || 65, 30, 100);
-    return THREE.MathUtils.clamp((1 - tec / 100) * 0.62, 0.03, 0.44);
+    const flx = THREE.MathUtils.clamp(this.stats.FLX || 65, 30, 100);
+    return THREE.MathUtils.clamp((1 - flx / 100) * 0.6, 0.03, 0.44);
   }
 
-  /**
-   * 現在の実効ジャンプ上昇量（モデル骨盤上昇＋JMP追加リフトの合算）
-   */
   getTotalJumpElevation() {
     const baseElev = this.model ? this.model.getJumpElevation() : 0;
     const liftRatio = THREE.MathUtils.clamp(baseElev / 0.85, 0, 1.25);
-    const extraLift = Math.max(0, baseElev + this.getJumpLiftBonus() * liftRatio);
-    return extraLift;
+    return Math.max(0, baseElev + this.getJumpLiftBonus() * liftRatio);
   }
 
   /* ========================================================================
@@ -202,19 +190,11 @@ export class Athlete {
       moveZ,
     };
   }
-  /**
-   * TeamController から呼ばれる操作キャラ向け更新ラッパー（引数順: moveVec, dt, lookTarget）
-   */
+
   updateByPlayerInput(moveVec, dt, lookTarget = null) {
     this.update(dt, moveVec, lookTarget);
   }
 
-  /**
-   * 操作キャラ向け更新（スティック入力ベクトルで移動）
-   * @param {number} dt
-   * @param {{ x: number, z: number, magnitude?: number }} moveVec
-   * @param {{ x: number, z: number } | null} [lookTarget]
-   */
   update(dt, moveVec, lookTarget = null) {
     if (dt <= 0) return;
 
@@ -246,14 +226,6 @@ export class Athlete {
     this._syncTransform();
   }
 
-  /**
-   * AI（味方2名＆相手CPU3名）向け更新：目標座標へ SPD 準拠の速度で移動
-   * @param {number} targetX
-   * @param {number} targetZ
-   * @param {number} dt
-   * @param {number} [speedScale=1]
-   * @param {{ x: number, z: number } | null} [lookTarget]
-   */
   updateTowardsTarget(targetX, targetZ, dt, speedScale = 1, lookTarget = null) {
     if (dt <= 0) return;
 
@@ -270,7 +242,6 @@ export class Athlete {
       let targetVx = 0;
       let targetVz = 0;
       if (dist > 0.06) {
-        // 目標直前でオーバーシュートせず滑らかに減速停止
         const desiredSpeed = Math.min(maxSpeed, dist * 6.5);
         targetVx = (dx / dist) * desiredSpeed;
         targetVz = (dz / dist) * desiredSpeed;
@@ -295,7 +266,6 @@ export class Athlete {
     act.elapsed += dt;
     const progress = THREE.MathUtils.clamp(act.elapsed / act.duration, 0, 1);
 
-    // アクション中の慣性移動（ごくわずか）
     if (Math.abs(act.moveX) > 1e-3 || Math.abs(act.moveZ) > 1e-3) {
       this.position.x += act.moveX * dt;
       this.position.z += act.moveZ * dt;
@@ -323,7 +293,6 @@ export class Athlete {
       this.model.setAnimation(ANIM_STATES.IDLE, this.animCycle);
     }
 
-    // 移動中もなるべくボール方向へ半身を意識しつつ、高速ダッシュ時は進行方向へ自然に向く
     let desiredYaw = this.teamSide === 'player' ? Math.PI : 0;
     if (speed > 1.4) {
       desiredYaw = Math.atan2(this.velocity.x, this.velocity.z);
@@ -354,7 +323,6 @@ export class Athlete {
   }
 
   _syncTransform() {
-    // JMP ステータスに応じた空中リフトを視覚高さへ滑らかに反映
     const baseElev = this.model ? this.model.getJumpElevation() : 0;
     const liftRatio = THREE.MathUtils.clamp(baseElev / 0.8, 0, 1.25);
     const extraY = Math.max(0, this.getJumpLiftBonus() * liftRatio);

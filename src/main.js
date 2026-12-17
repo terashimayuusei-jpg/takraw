@@ -101,23 +101,23 @@ const opponentTeam = {
     role: 'tekong',
     teamSide: 'opponent',
     homePosition: { x: 0, z: -COURT.SERVICE_CIRCLE_Z },
-    stats: { POW: 62, JMP: 60, SPD: 58, TEC: 62, SRV: 68 },
+    stats: { POW: 62, JMP: 60, SPD: 58, FLX: 64 },
     appearance: defaultOpponentAppearance,
   }),
   feeder: new Athlete({
     id: 'opp_feeder',
     role: 'feeder',
     teamSide: 'opponent',
-    homePosition: { x: -1.45, z: -2.25 },
-    stats: { POW: 56, JMP: 56, SPD: 62, TEC: 70, SRV: 52 },
+    homePosition: { x: 1.45, z: -2.25 }, // 相手視点の左前（トサー）
+    stats: { POW: 56, JMP: 56, SPD: 62, FLX: 70 },
     appearance: defaultOpponentAppearance,
   }),
   killer: new Athlete({
     id: 'opp_killer',
     role: 'killer',
     teamSide: 'opponent',
-    homePosition: { x: 1.25, z: -1.05 },
-    stats: { POW: 68, JMP: 72, SPD: 60, TEC: 62, SRV: 52 },
+    homePosition: { x: -1.65, z: -2.45 }, // 相手視点の右前（アタッカー）
+    stats: { POW: 68, JMP: 72, SPD: 60, FLX: 62 },
     appearance: defaultOpponentAppearance,
   }),
 };
@@ -479,26 +479,16 @@ function handleMatchEvent(ev) {
       hud.setMode(isPlayerServing ? 'serve' : 'defense');
       hud.updateServeState({ phase: 'wait', isPlayerServing });
       hud.setStatus(isPlayerServing ? 'YOUR SERVE' : 'CPU SERVE', 'tekong');
-
-      if (
-        isLiveMatch &&
-        ev.snapshot.scores.player + ev.snapshot.scores.opponent > 0 &&
-        ev.servesRemaining === 3
-      ) {
-        soundFX.playWhistle('serve_ready');
-        hud.showCallout(
-          'CHANGE SERVE!',
-          isPlayerServing ? '3本交代 → あなたのサーブ権' : '3本交代 → CPUのサーブ権',
-          isPlayerServing ? '#38bdf8' : '#f87171',
-          1100
-        );
-      }
       break;
     }
 
     case 'SERVE_TOSS_LAUNCHED': {
-      const feeder = ev.team === 'player' ? playerTeam.getAthlete('feeder') : opponentTeam.feeder;
-      feeder.triggerAction(ANIM_STATES.TOSS, 0.56 * ANIM_DURATION_SCALE, 0, 0);
+  const throwerRole = ev.throwerRole || 'killer';
+  const thrower =
+  ev.team === 'player' ? playerTeam.getAthlete(throwerRole) : opponentTeam[throwerRole];
+      if (thrower) {
+        thrower.triggerAction(ANIM_STATES.TOSS, 0.56 * ANIM_DURATION_SCALE, 0, 0);
+      }
       if (isLiveMatch) {
         soundFX.playBallHit('toss', 0.68);
       }
@@ -784,6 +774,17 @@ function handleMatchEvent(ev) {
         sceneManager.triggerHitstop(CAMERA.HITSTOP_DURATION);
         sceneManager.triggerCameraShake(0.23, 0.22);
         hud.showCallout('BLAST THROUGH!', 'POW差で浅いブロックを粉砕！', '#f43f5e', 1200);
+      }
+
+      // ブロックが自陣に残った場合は1タッチ消費済み → 自陣2タッチ目（トス）へ即座に切替
+      if (
+        (ev.outcome === 'one_touch' || ev.outcome === 'blast_through') &&
+        ev.blockingTeam === 'player'
+      ) {
+        localState.pendingPlayerToss = null;
+        playerTeam.autoSelectForTouch(1, ev.trajectory.target);
+        hud.setMode('toss');
+        hud.setStatus('BLOCK 1st → 2nd TOSS', 'feeder');
       }
       break;
     }
@@ -1133,9 +1134,9 @@ function animate() {
         );
       }
     } else if (snap.state === MATCH_STATES.SERVE_WAIT) {
-      const feeder =
-        snap.servingTeam === 'player' ? playerTeam.getAthlete('feeder') : opponentTeam.feeder;
-      activeBallPos = { x: feeder.position.x, y: 1.05, z: feeder.position.z };
+      const thrower =
+        snap.servingTeam === 'player' ? playerTeam.getAthlete('killer') : opponentTeam.killer;
+      activeBallPos = { x: thrower.position.x, y: 1.05, z: thrower.position.z };
       ballRenderer.updateBall(activeBallPos, { vx: 0, vy: 0, vz: 0 }, simDt, sceneManager.camera);
     } else if (localState.bounceActive) {
       updateVisualBounce(simDt);
@@ -1155,7 +1156,10 @@ function animate() {
         ? { x: 0, z: 0, magnitude: 0 }
         : inputAdapter.getMoveVector();
 
-    let teamPhase = 'idle';
+    const isServePhase =
+      snap.state === MATCH_STATES.SERVE_WAIT || snap.state === MATCH_STATES.SERVE_TOSS;
+
+    let teamPhase = isServePhase ? 'serve_hold' : 'idle';
     if (snap.state === MATCH_STATES.RALLY) {
       if (snap.rallyTouchTeam === 'player') {
         teamPhase =
@@ -1171,6 +1175,7 @@ function animate() {
       ballPos: activeBallPos,
       ballTarget: snap.trajectory ? snap.trajectory.target : null,
       tossTarget: snap.tossTarget,
+      serveFormation: isServePhase ? matchEngine.getServeFormation('player') : null,
     });
 
     // 5. 相手3人チーム本格CPU思考AI更新

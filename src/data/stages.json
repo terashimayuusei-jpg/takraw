@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "stages": [
     {
       "id": "stage_1_local",
@@ -10,8 +10,8 @@
       "teamName": "RIVERSIDE REGU",
       "styleTag": "入門・バランス型",
       "difficulty": 1,
-      "description": "市民体育館で開催される登竜門。反応速度は穏やかで、3タッチ連携とスワイプトスの基礎を掴むのに最適。",
-      "tacticalHint": "まずは高いトスから2.5m+ローリングを決める感覚を掴もう。",
+      "description": "市民体育館で開催される登竜門。反応速度は穏やかで、3タッチ連携とタイミング操作の基礎を掴むのに最適。",
+      "tacticalHint": "まずは左右へのトス振り分けと、シザース・ローリングの打点タイミングを掴もう。",
       "unlockCharacterId": null,
       "uniform": {
         "jerseyColor": "#0f766e",
@@ -26,15 +26,15 @@
       "roster": {
         "tekong": {
           "name": "DAIKI",
-          "stats": { "POW": 52, "JMP": 50, "SPD": 50, "TEC": 54, "SRV": 56 }
+          "stats": { "POW": 54, "JMP": 50, "SPD": 50, "FLX": 56 }
         },
         "feeder": {
           "name": "YUTA",
-          "stats": { "POW": 48, "JMP": 50, "SPD": 54, "TEC": 58, "SRV": 46 }
+          "stats": { "POW": 48, "JMP": 50, "SPD": 54, "FLX": 58 }
         },
         "killer": {
           "name": "SHOTA",
-          "stats": { "POW": 56, "JMP": 58, "SPD": 54, "TEC": 52, "SRV": 48 }
+          "stats": { "POW": 56, "JMP": 58, "SPD": 54, "FLX": 52 }
         }
       },
       "aiProfile": {
@@ -45,7 +45,7 @@
         "receiveMissRate": 0.25,
         "highTossPreference": 0.48,
         "openSpaceAwareness": 0.3,
-        "attackWeights": { "rolling": 0.25, "scissors": 0.45, "tap": 0.3 },
+        "attackWeights": { "rolling": 0.35, "scissors": 0.65, "tap": 0.0 },
         "attackErrorRate": 0.14,
         "blockReadSkill": 0.32,
         "blockReactionDelay": 0.38,
@@ -62,10 +62,10 @@
       "name": "VS JAPAN",
       "nameJa": "vs 日本代表",
       "teamName": "JAPAN NATIONAL",
-      "styleTag": "粘り守備＋技巧タップ型",
+      "styleTag": "粘り守備＋技巧打ち分け型",
       "difficulty": 2,
-      "description": "驚異的なレシーブ粘り強さと、ネット際へ落とす巧みなタップショットで崩してくるテクニカル軍団。",
-      "tacticalHint": "前衛へのフェイントタップに注意！高い打点から左右へ揺さぶり守備を崩そう。",
+      "description": "驚異的なレシーブ粘り強さと、高FLXを活かした精密な左右打ち分けで崩してくるテクニカル軍団。",
+      "tacticalHint": "単調な強打は拾われる！速攻トスから逆サイドへ鋭く打ち分けよう。",
       "unlockCharacterId": "akira",
       "uniform": {
         "jerseyColor": "#1e3a8a",
@@ -80,26 +80,26 @@
       "roster": {
         "tekong": {
           "name": "HARUTO",
-          "stats": { "POW": 62, "JMP": 62, "SPD": 78, "TEC": 80, "SRV": 68 }
+          "stats": { "POW": 64, "JMP": 62, "SPD": 78, "FLX": 82 }
         },
         "feeder": {
           "name": "KAI",
-          "stats": { "POW": 56, "JMP": 60, "SPD": 76, "TEC": 84, "SRV": 56 }
+          "stats": { "POW": 56, "JMP": 60, "SPD": 76, "FLX": 86 }
         },
         "killer": {
           "name": "AKIRA",
-          "stats": { "POW": 66, "JMP": 72, "SPD": 80, "TEC": 86, "SRV": 58 }
+          "stats": { "POW": 68, "JMP": 72, "SPD": 80, "FLX": 88 }
         }
       },
       "aiProfile": {
-        "name": "JAPAN (DIG & TAP)",
+        "name": "JAPAN (DIG & CONTROL)",
         "reactionDelay": 0.22,
         "moveSpeedScale": 0.86,
         "receiveReach": 1.66,
         "receiveMissRate": 0.09,
         "highTossPreference": 0.34,
-        "openSpaceAwareness": 0.72,
-        "attackWeights": { "rolling": 0.16, "scissors": 0.36, "tap": 0.48 },
+        "openSpaceAwareness": 0.74,
+        "attackWeights": { "rolling": 0.34, "scissors": 0.66, "tap": 0.0 },
         "attackErrorRate": 0.05,
         "blockReadSkill": 0.62,
         "blockReactionDelay": 0.24,
@@ -119,7 +119,7 @@
       "styleTag": "低トス左右振り＋シザース速攻型",
       "difficulty": 3,
       "description": "ブロッカーの逆サイドへ低いトスを素早く振り分け、爆発的スピードのシザース速攻を浴びせる機動戦チーム。",
-      "tacticalHint": "低いトスからの速攻はブロックが間に合いにくい。後衛レシーブへの素早い切替が鍵！",
+      "tacticalHint": "低いトスからの速攻はブロックが間に合いにくい。位置取りとレシーブタイミングが鍵！",
       "unlockCharacterId": "bagas",
       "uniform": {
         "jerseyColor": "#dc2626",
@@ -134,15 +134,15 @@
       "roster": {
         "tekong": {
           "name": "RIZKY",
-          "stats": { "POW": 70, "JMP": 70, "SPD": 80, "TEC": 76, "SRV": 76 }
+          "stats": { "POW": 72, "JMP": 70, "SPD": 80, "FLX": 78 }
         },
         "feeder": {
           "name": "DIMAS",
-          "stats": { "POW": 62, "JMP": 68, "SPD": 86, "TEC": 84, "SRV": 60 }
+          "stats": { "POW": 62, "JMP": 68, "SPD": 86, "FLX": 84 }
         },
         "killer": {
           "name": "BAGAS",
-          "stats": { "POW": 78, "JMP": 82, "SPD": 90, "TEC": 80, "SRV": 62 }
+          "stats": { "POW": 78, "JMP": 82, "SPD": 90, "FLX": 82 }
         }
       },
       "aiProfile": {
@@ -153,7 +153,7 @@
         "receiveMissRate": 0.1,
         "highTossPreference": 0.24,
         "openSpaceAwareness": 0.85,
-        "attackWeights": { "rolling": 0.18, "scissors": 0.64, "tap": 0.18 },
+        "attackWeights": { "rolling": 0.24, "scissors": 0.76, "tap": 0.0 },
         "attackErrorRate": 0.06,
         "blockReadSkill": 0.66,
         "blockReactionDelay": 0.2,
@@ -172,8 +172,8 @@
       "teamName": "TAEGEUK WALL",
       "styleTag": "高JMP鉄壁ブロック型",
       "difficulty": 4,
-      "description": "驚異的な跳躍力(JMP 92)と正確な読みでネット上に壁を築く鉄壁ブロック軍団。単調な高トスは完全に叩き落とされる。",
-      "tacticalHint": "正面勝負はシャットアウトの危険大！左右に大きく振ったトスや低いタップで壁を外そう。",
+      "description": "驚異的な跳躍力(JMP 93)と正確な読みでネット上に壁を築く鉄壁ブロック軍団。単調な高トスは完全に叩き落とされる。",
+      "tacticalHint": "正面勝負はシャットアウトの危険大！速攻トスで左右に振り、壁を置き去りにしよう。",
       "unlockCharacterId": "minjun",
       "uniform": {
         "jerseyColor": "#f1f5f9",
@@ -188,15 +188,15 @@
       "roster": {
         "tekong": {
           "name": "JI-HOON",
-          "stats": { "POW": 76, "JMP": 80, "SPD": 74, "TEC": 76, "SRV": 80 }
+          "stats": { "POW": 78, "JMP": 80, "SPD": 74, "FLX": 78 }
         },
         "feeder": {
           "name": "SEO-JUN",
-          "stats": { "POW": 68, "JMP": 78, "SPD": 76, "TEC": 82, "SRV": 64 }
+          "stats": { "POW": 68, "JMP": 78, "SPD": 76, "FLX": 82 }
         },
         "killer": {
           "name": "MIN-JUN",
-          "stats": { "POW": 82, "JMP": 93, "SPD": 78, "TEC": 74, "SRV": 66 }
+          "stats": { "POW": 82, "JMP": 93, "SPD": 78, "FLX": 76 }
         }
       },
       "aiProfile": {
@@ -207,7 +207,7 @@
         "receiveMissRate": 0.08,
         "highTossPreference": 0.62,
         "openSpaceAwareness": 0.76,
-        "attackWeights": { "rolling": 0.52, "scissors": 0.32, "tap": 0.16 },
+        "attackWeights": { "rolling": 0.58, "scissors": 0.42, "tap": 0.0 },
         "attackErrorRate": 0.05,
         "blockReadSkill": 0.9,
         "blockReactionDelay": 0.11,
@@ -224,10 +224,10 @@
       "name": "VS MALAYSIA",
       "nameJa": "vs マレーシア代表",
       "teamName": "HARIMAU MALAYA",
-      "styleTag": "高SRV/POWフィジカル押切型",
+      "styleTag": "高POWフィジカル押切型",
       "difficulty": 5,
-      "description": "世界最強クラスのホースサーブ(SRV 94)と豪快なローリング砲(POW 91)で、浅いブロックごと粉砕するフィジカルの怪物。",
-      "tacticalHint": "大きく曲がり落ちる剛速球サーブの落下点を素早く読め！ブロックは正面ど真ん中で合わせよう。",
+      "description": "世界最強クラスの剛速球サーブと豪快なローリング砲(POW 91)で、浅いブロックごと粉砕するフィジカルの怪物。",
+      "tacticalHint": "剛速球サーブの落下点を素早くタップ！ブロックは高さとタイミングを正面で合わせよう。",
       "unlockCharacterId": "azlan",
       "uniform": {
         "jerseyColor": "#eab308",
@@ -242,15 +242,15 @@
       "roster": {
         "tekong": {
           "name": "AZLAN",
-          "stats": { "POW": 88, "JMP": 74, "SPD": 74, "TEC": 74, "SRV": 94 }
+          "stats": { "POW": 92, "JMP": 74, "SPD": 74, "FLX": 84 }
         },
         "feeder": {
           "name": "FARHAN",
-          "stats": { "POW": 74, "JMP": 74, "SPD": 80, "TEC": 82, "SRV": 68 }
+          "stats": { "POW": 74, "JMP": 74, "SPD": 80, "FLX": 82 }
         },
         "killer": {
           "name": "SYAHIR",
-          "stats": { "POW": 91, "JMP": 86, "SPD": 80, "TEC": 72, "SRV": 72 }
+          "stats": { "POW": 91, "JMP": 86, "SPD": 80, "FLX": 76 }
         }
       },
       "aiProfile": {
@@ -261,7 +261,7 @@
         "receiveMissRate": 0.075,
         "highTossPreference": 0.74,
         "openSpaceAwareness": 0.8,
-        "attackWeights": { "rolling": 0.68, "scissors": 0.24, "tap": 0.08 },
+        "attackWeights": { "rolling": 0.72, "scissors": 0.28, "tap": 0.0 },
         "attackErrorRate": 0.055,
         "blockReadSkill": 0.74,
         "blockReactionDelay": 0.16,
@@ -280,8 +280,8 @@
       "teamName": "SIAM CHAMPIONS",
       "styleTag": "王者・全能力高水準＋読み合い型",
       "difficulty": 6,
-      "description": "セパタクロー絶対王者。全員が高水準の身体能力と戦術眼を備え、速攻・ローリング・タップ・鉄壁ブロックを完璧に使い分ける。",
-      "tacticalHint": "一切の油断が許されない最終決戦。トス高低と左右振りの読み合いを制して王座を奪え！",
+      "description": "セパタクロー絶対王者。全員が高水準の身体能力と戦術眼を備え、速攻・ローリング・鉄壁ブロックを完璧に使い分ける。",
+      "tacticalHint": "一切の油断が許されない最終決戦。速攻トスからの左右打ち分けで王者の読みを外せ！",
       "unlockCharacterId": "somchai",
       "uniform": {
         "jerseyColor": "#0f172a",
@@ -296,15 +296,15 @@
       "roster": {
         "tekong": {
           "name": "PORNCHAI",
-          "stats": { "POW": 88, "JMP": 84, "SPD": 88, "TEC": 90, "SRV": 92 }
+          "stats": { "POW": 90, "JMP": 84, "SPD": 88, "FLX": 91 }
         },
         "feeder": {
           "name": "PATTAWEE",
-          "stats": { "POW": 78, "JMP": 82, "SPD": 90, "TEC": 94, "SRV": 78 }
+          "stats": { "POW": 78, "JMP": 82, "SPD": 90, "FLX": 94 }
         },
         "killer": {
           "name": "SOMCHAI",
-          "stats": { "POW": 94, "JMP": 93, "SPD": 89, "TEC": 90, "SRV": 82 }
+          "stats": { "POW": 94, "JMP": 93, "SPD": 89, "FLX": 91 }
         }
       },
       "aiProfile": {
@@ -315,7 +315,7 @@
         "receiveMissRate": 0.04,
         "highTossPreference": 0.56,
         "openSpaceAwareness": 0.92,
-        "attackWeights": { "rolling": 0.46, "scissors": 0.34, "tap": 0.2 },
+        "attackWeights": { "rolling": 0.54, "scissors": 0.46, "tap": 0.0 },
         "attackErrorRate": 0.025,
         "blockReadSkill": 0.89,
         "blockReactionDelay": 0.11,

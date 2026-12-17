@@ -71,6 +71,20 @@ export const ATTACKS = Object.freeze({
   ROLLING: { minHeight: 2.5, maxHeight: 4.5, flightTime: 0.44 },
 });
 
+/**
+ * 4ステータス定義（FLX = Reflex：QTEタイミング許容幅・トス/レシーブ安定性）
+ */
+export const STAT_KEYS = Object.freeze(['POW', 'JMP', 'SPD', 'FLX']);
+
+/**
+ * QTE 許容幅の基準定数（Phase 2 / 3 のタイミング判定と共通使用）
+ */
+export const QTE = Object.freeze({
+  FLX_BASE_STAT: 65,
+  MIN_WINDOW_SCALE: 0.72,
+  MAX_WINDOW_SCALE: 1.42,
+});
+
 export const ANIM_STATES = Object.freeze({
   IDLE: 'Idle',
   RUN: 'Run',

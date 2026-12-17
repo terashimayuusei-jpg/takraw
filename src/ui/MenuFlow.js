@@ -9,23 +9,22 @@
  */
 
 const SAVE_STORAGE_KEY = 'sepak_takraw_3d_save_v1';
-const STAT_KEYS = ['POW', 'JMP', 'SPD', 'TEC', 'SRV'];
+const STAT_KEYS = ['POW', 'JMP', 'SPD', 'FLX'];
 const ROLES = ['tekong', 'feeder', 'killer'];
 const MAX_STAT_VALUE = 99;
 const INITIAL_BONUS_EXP = 150;
 
 const ROLE_META = Object.freeze({
   tekong: { label: 'TEKONG', short: 'TK', ja: 'サーバー / 後衛', color: '#E8B931' },
-  feeder: { label: 'FEEDER', short: 'FD', ja: 'トサー / 司令塔', color: '#38D9A9' },
-  killer: { label: 'KILLER', short: 'KL', ja: 'アタッカー / ブロック', color: '#FF4D4F' },
+  feeder: { label: 'FEEDER', short: 'FD', ja: 'トサー / 左前衛', color: '#38D9A9' },
+  killer: { label: 'KILLER', short: 'KL', ja: 'アタッカー / 右前衛', color: '#FF4D4F' },
 });
 
 const STAT_META = Object.freeze({
-  POW: { label: 'POW', desc: '球速・ブロック突破', color: '#FF4D4F' },
+  POW: { label: 'POW', desc: '球速・サーブ・ブロック突破', color: '#FF4D4F' },
   JMP: { label: 'JMP', desc: '最高打点・ブロック高', color: '#E8B931' },
   SPD: { label: 'SPD', desc: '移動・ブロック寄せ', color: '#38D9A9' },
-  TEC: { label: 'TEC', desc: 'トス精度・レシーブ', color: '#60A5FA' },
-  SRV: { label: 'SRV', desc: 'サーブ球速・変化量', color: '#F59E0B' },
+  FLX: { label: 'FLX', desc: '反射・QTE許容幅・精度', color: '#60A5FA' },
 });
 
 const STAGE_BASE_EXP = Object.freeze([180, 280, 380, 500, 640, 850]);
@@ -159,9 +158,10 @@ function svgRadarChart(currentStats, previewStats, hasPending) {
   const cx = 110;
   const cy = 96;
   const radius = 64;
+  const stepDeg = 360 / STAT_KEYS.length;
 
   const getPoint = (idx, ratio) => {
-    const angle = ((-90 + idx * 72) * Math.PI) / 180;
+    const angle = ((-90 + idx * stepDeg) * Math.PI) / 180;
     return [
       +(cx + Math.cos(angle) * radius * ratio).toFixed(1),
       +(cy + Math.sin(angle) * radius * ratio).toFixed(1),
@@ -191,19 +191,19 @@ function svgRadarChart(currentStats, previewStats, hasPending) {
 
   const curDots = STAT_KEYS.map((k, i) => {
     const [x, y] = getPoint(i, Math.max(0.15, Math.min(1, (currentStats[k] || 50) / 99)));
-    return `<circle cx="${x}" cy="${y}" r="2.7" fill="#E8B931"/>`;
+    return `<circle cx="${x}" cy="${y}" r="2.8" fill="#E8B931"/>`;
   }).join('');
 
   const previewDots = hasPending
     ? STAT_KEYS.map((k, i) => {
         if ((previewStats[k] || 0) <= (currentStats[k] || 0)) return '';
         const [x, y] = getPoint(i, Math.max(0.15, Math.min(1, (previewStats[k] || 50) / 99)));
-        return `<circle cx="${x}" cy="${y}" r="3.4" fill="#C6F91F" stroke="#090B0E" stroke-width="1.2"/>`;
+        return `<circle cx="${x}" cy="${y}" r="3.5" fill="#C6F91F" stroke="#090B0E" stroke-width="1.2"/>`;
       }).join('')
     : '';
 
   const labels = STAT_KEYS.map((k, i) => {
-    const [lx, ly] = getPoint(i, 1.26);
+    const [lx, ly] = getPoint(i, 1.27);
     const val = previewStats[k];
     const diff = val - currentStats[k];
     return `
@@ -215,7 +215,7 @@ function svgRadarChart(currentStats, previewStats, hasPending) {
   }).join('');
 
   return `
-    <svg class="st-radar-svg" viewBox="0 0 220 192" aria-label="選手能力レーダーチャート">
+    <svg class="st-radar-svg" viewBox="0 0 220 192" aria-label="選手能力4軸レーダーチャート">
       ${gridPolys}
       ${axes}
       ${
@@ -280,8 +280,8 @@ export class MenuFlow {
    * ======================================================================== */
 
   _emptyStatBlock() {
-    return { POW: 0, JMP: 0, SPD: 0, TEC: 0, SRV: 0 };
-  }
+  return { POW: 0, JMP: 0, SPD: 0, FLX: 0 };
+}
 
   _createDefaultSave() {
     const defaultUnlocked = this.characters
@@ -347,19 +347,16 @@ export class MenuFlow {
         )
       );
 
-      const statUpgrades = {};
-      if (parsed.statUpgrades && typeof parsed.statUpgrades === 'object') {
-        for (const [cid, ups] of Object.entries(parsed.statUpgrades)) {
-          if (!this.charMap.has(cid) || !ups || typeof ups !== 'object') continue;
-          statUpgrades[cid] = {
-            POW: Math.max(0, Number(ups.POW) || 0),
-            JMP: Math.max(0, Number(ups.JMP) || 0),
-            SPD: Math.max(0, Number(ups.SPD) || 0),
-            TEC: Math.max(0, Number(ups.TEC) || 0),
-            SRV: Math.max(0, Number(ups.SRV) || 0),
-          };
-        }
-      }
+      statUpgrades[cid] = {
+  POW: Math.max(0, Number(ups.POW) || 0),
+  JMP: Math.max(0, Number(ups.JMP) || 0),
+  SPD: Math.max(0, Number(ups.SPD) || 0),
+  FLX: Math.max(
+    0,
+    Number(ups.FLX) ||
+      Math.round(((Number(ups.TEC) || 0) + (Number(ups.SRV) || 0)) * 0.5)
+  ),
+};
 
       return {
         version: 1,
@@ -415,7 +412,7 @@ export class MenuFlow {
 
   getCharacterEffectiveStats(charId, extraDeltas = null) {
     const baseChar = this.charMap.get(charId);
-    if (!baseChar) return { POW: 65, JMP: 65, SPD: 65, TEC: 65, SRV: 65 };
+    if (!baseChar) return { POW: 65, JMP: 65, SPD: 65, FLX: 65 };
     const saved = this.saveData.statUpgrades[charId] || this._emptyStatBlock();
     const out = {};
     for (const k of STAT_KEYS) {
@@ -452,12 +449,18 @@ export class MenuFlow {
     return result;
   }
 
+  calcOvr(stats) {
+    if (!stats) return 60;
+    const total = STAT_KEYS.reduce((sum, key) => sum + (stats[key] ?? 60), 0);
+    return Math.round(total / STAT_KEYS.length);
+  }
+
   getTeamAverageOvr() {
     let sum = 0;
     let count = 0;
     for (const role of ROLES) {
       const eff = this.getCharacterEffectiveStats(this.saveData.lineup[role]);
-      sum += (eff.POW + eff.JMP + eff.SPD + eff.TEC + eff.SRV) / 5;
+      sum += this.calcOvr(eff);
       count += 1;
     }
     return count ? Math.round(sum / count) : 65;
@@ -704,9 +707,7 @@ export class MenuFlow {
     const lineupHudRows = ROLES.map((role) => {
       const c = lineup[role];
       const eff = c ? c.stats : null;
-      const ovr = eff
-        ? Math.round((eff.POW + eff.JMP + eff.SPD + eff.TEC + eff.SRV) / 5)
-        : 60;
+      const ovr = this.calcOvr(eff);
       const meta = ROLE_META[role];
       return `
         <div class="st-regu-row">
@@ -875,9 +876,7 @@ export class MenuFlow {
       ? ROLES.map((role) => {
           const member = selectedStage.roster?.[role];
           if (!member) return '';
-          const ovr = Math.round(
-            STAT_KEYS.reduce((acc, k) => acc + (member.stats[k] || 60), 0) / 5
-          );
+          const ovr = this.calcOvr(member.stats);
           const topStat = STAT_KEYS.reduce(
             (best, k) => ((member.stats[k] || 0) > (member.stats[best] || 0) ? k : best),
             'POW'
@@ -1024,19 +1023,14 @@ export class MenuFlow {
     const pendingCost = this.getPendingUpgradeCost(selectedCharId);
     const remainingExp = this.saveData.exp - pendingCost;
     const hasPending = STAT_KEYS.some((k) => this.pendingDeltas[k] > 0);
-    const curOvr = Math.round(
-      STAT_KEYS.reduce((s, k) => s + currentStats[k], 0) / 5
-    );
-    const prevOvr = Math.round(
-      STAT_KEYS.reduce((s, k) => s + previewStats[k], 0) / 5
-    );
-
+    const curOvr = this.calcOvr(currentStats);
+    const prevOvr = this.calcOvr(previewStats);
     // ハーフコート戦術図上の3ポジションノード
     const courtNodesHtml = ROLES.map((role) => {
       const cid = this.saveData.lineup[role];
       const ch = this.charMap.get(cid);
       const eff = this.getCharacterEffectiveStats(cid);
-      const ovr = Math.round(STAT_KEYS.reduce((s, k) => s + eff[k], 0) / 5);
+      const ovr = this.calcOvr(eff);
       const meta = ROLE_META[role];
       const isSelected = role === activeRole;
       return `
@@ -1063,7 +1057,7 @@ export class MenuFlow {
         const equipped = c.id === selectedCharId;
         const unlockStage = c.unlockStageId ? this.stageMap.get(c.unlockStageId) : null;
         const eff = this.getCharacterEffectiveStats(c.id);
-        const ovr = Math.round(STAT_KEYS.reduce((s, k) => s + eff[k], 0) / 5);
+        const ovr = this.calcOvr(eff);
         const jersey = toCssColor(c.appearance?.jerseyColor, '#2563EB');
         const trim = toCssColor(c.appearance?.jerseyTrimColor, '#F4F3EE');
 
@@ -2222,8 +2216,9 @@ export class MenuFlow {
         box-shadow: 0 0 0 1px var(--role-color);
         transform: translate(-50%, -50%) scale(1.04);
       }
-      .st-node-killer { left: 26%; top: 38%; }
-      .st-node-feeder { left: 74%; top: 38%; }
+      /* 右アタッカー（KL）・左トサー（FD） */
+      .st-node-feeder { left: 26%; top: 38%; }
+      .st-node-killer { left: 74%; top: 38%; }
       .st-node-tekong { left: 50%; top: 76%; }
       .st-node-badge {
         display: inline-flex;
