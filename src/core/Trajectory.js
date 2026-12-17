@@ -5,14 +5,20 @@ function clamp(v, min, max) {
 }
 
 function normStat(stats, key, fallback = 65) {
-  const val = stats && Number.isFinite(stats[key]) ? stats[key] : fallback;
-  return clamp(val / 100, 0.3, 1.0);
+  if (!stats) return clamp(fallback / 100, 0.3, 1.0);
+  if (Number.isFinite(stats[key])) {
+    return clamp(stats[key] / 100, 0.3, 1.0);
+  }
+  // 旧ステータス名フォールバック
+  if (key === 'FLX') {
+    const legacy = stats.TEC ?? stats.SRV ?? fallback;
+    return clamp(legacy / 100, 0.3, 1.0);
+  }
+  return clamp(fallback / 100, 0.3, 1.0);
 }
 
 /**
  * 始点 → 終点 を指定滞空時間 T で結ぶ初速ベクトルを計算
- * - curveAccelX: 横変化加速度 (m/s^2)（ホースサーブのカーブ変化量）
- * - gravity: 実効重力加速度 (m/s^2)（ドライブ回転による急降下）
  */
 export function computeInitialVelocity(
   origin,
@@ -41,11 +47,6 @@ export function evaluateCourtBounds(x, z) {
 
 /**
  * 任意の軌道（通常放物線＋変化球加速度対応）を構築
- *
- * @param {{ x: number, y: number, z: number }} origin
- * @param {{ x: number, y: number, z: number }} target
- * @param {number} flightTime
- * @param {Object} [meta]
  */
 export function createTrajectory(origin, target, flightTime, meta = {}) {
   const T = Math.max(0.12, flightTime);
@@ -55,7 +56,6 @@ export function createTrajectory(origin, target, flightTime, meta = {}) {
 
   const velocity = computeInitialVelocity(origin, target, T, gravity, curveAccelX);
 
-  // 頂点計算
   const tApex = clamp(velocity.vy / gravity, 0, T);
   const apex = {
     t: tApex,
@@ -64,9 +64,7 @@ export function createTrajectory(origin, target, flightTime, meta = {}) {
     z: origin.z + velocity.vz * tApex,
   };
 
-  // Z=0 ネット平面通過＆接触判定
-  const crossesNet =
-    (origin.z > 0 && target.z < 0) || (origin.z < 0 && target.z > 0);
+  const crossesNet = (origin.z > 0 && target.z < 0) || (origin.z < 0 && target.z > 0);
   let netCheck = {
     crossesNet: false,
     tNet: null,
@@ -161,33 +159,33 @@ export function sampleTrajectory(trajectory, t) {
 }
 
 /**
- * ボール高さとアタッカーの JMP に基づき、発動可能な攻撃3種を判定
- * - JMP が高い選手ほど高打点レンジ（シザース／ローリングの上限）が拡張される
+ * ボール高さとアタッカーの JMP に基づき、発動可能な攻撃2種（SCISSORS / ROLLING）を判定
+ * ※ TAP は Phase 2 より廃止（互換のため tap: false を返す）
  */
 export function getAttackAvailability(ballHeight, attackerStats = null) {
   const h = Number.isFinite(ballHeight) ? ballHeight : 0;
   const jmpNorm = normStat(attackerStats, 'JMP', 65);
-  const jmpHeightBonus = Math.max(0, (jmpNorm - 0.6) * 0.85); // JMP 95 で +0.30m 拡張
+  const jmpHeightBonus = Math.max(0, (jmpNorm - 0.6) * 0.85);
 
-  const scissorsMax = Math.max(ATTACKS.SCISSORS.maxHeight, 3.8) + jmpHeightBonus * 0.7;
+  const scissorsMin = 1.45;
+  const scissorsMax = Math.max(ATTACKS.SCISSORS.maxHeight, 3.85) + jmpHeightBonus * 0.7;
   const rollingMin = Math.max(2.38, ATTACKS.ROLLING.minHeight - Math.max(0, (jmpNorm - 0.75) * 0.35));
-  const rollingMax = Math.max(ATTACKS.ROLLING.maxHeight, 4.9) + jmpHeightBonus;
+  const rollingMax = Math.max(ATTACKS.ROLLING.maxHeight, 4.95) + jmpHeightBonus;
 
   return {
     ballHeight: h,
-    tap: h >= ATTACKS.TAP.minHeight && h <= ATTACKS.TAP.maxHeight,
-    scissors: h >= ATTACKS.SCISSORS.minHeight && h <= scissorsMax,
+    tap: false,
+    scissors: h >= scissorsMin && h <= scissorsMax,
     rolling: h >= rollingMin && h <= rollingMax,
   };
 }
 
 /**
- * TEC（トス精度）を反映した2タッチ目トス軌道生成
- * - TEC が低いと目標打点からわずかにズレ・高さブレが発生し、高TECフィーダーは極上トスを安定供給
+ * FLX（トス精度）を反映した2タッチ目トス軌道生成
  */
 export function createTossTrajectory(origin, tossData, feederStats = null, sideSign = 1) {
-  const tecNorm = normStat(feederStats, 'TEC', 65);
-  const scatter = clamp((1 - tecNorm) * 0.56, 0.03, 0.42);
+  const flxNorm = normStat(feederStats, 'FLX', 65);
+  const scatter = clamp((1 - flxNorm) * 0.54, 0.03, 0.4);
   const jitterX = (Math.random() * 2 - 1) * scatter;
   const jitterZ = (Math.random() * 2 - 1) * scatter * 0.45;
 
@@ -195,8 +193,7 @@ export function createTossTrajectory(origin, tossData, feederStats = null, sideS
   const targetZ = sideSign * clamp(Math.abs(tossData?.targetZ ?? 0.92) + jitterZ, 0.62, 1.55);
   const heightRatio = clamp(tossData?.heightRatio ?? 0.85, 0, 1);
 
-  // 高TECほど意図した滞空・頂点高さを正確に再現
-  const heightJitter = (Math.random() * 2 - 1) * (1 - tecNorm) * 0.14;
+  const heightJitter = (Math.random() * 2 - 1) * (1 - flxNorm) * 0.14;
   const flightTime = clamp((tossData?.flightTime ?? 1.44) + heightJitter, 0.78, 1.88);
 
   const G = PHYSICS.GRAVITY;
@@ -219,55 +216,57 @@ export function createTossTrajectory(origin, tossData, feederStats = null, sideS
 }
 
 /**
- * SRV（球速＆横カーブ・ドライブ急降下変化量）＋ POW を反映したホースサーブ軌道生成
- * - SRV 55: 素直な放物線（滞空 ~1.28s、変化極小）
- * - SRV 94 (マレーシア等): 剛速球（滞空 ~0.78s）＋強烈なドライブ沈み込み＆横カーブ！
+ * 上スワイプサーブ対応：POW（球速・ドライブ）＋ FLX（コース幅・カーブ制御）＋ timingQuality を反映
  */
 export function createServeTrajectory(origin, options = {}) {
   const {
     aimX = 0,
     powerRatio = 0.82,
+    timingQuality = 0.85,
     targetSide = 'opponent',
     serverStats = null,
   } = options;
 
   const sideSign = targetSide === 'opponent' ? -1 : 1;
-  const srvNorm = normStat(serverStats, 'SRV', 65);
   const powNorm = normStat(serverStats, 'POW', 65);
+  const flxNorm = normStat(serverStats, 'FLX', 65);
+  const serveSkill = powNorm * 0.55 + flxNorm * 0.45;
 
   const clampedAim = clamp(aimX, -1, 1);
   const clampedPower = clamp(powerRatio, 0.45, 1);
+  const clampedTiming = clamp(timingQuality, 0.45, 1.0);
 
-  // コース幅：高SRVほどサイドライン際まで鋭く狙える
-  const maxWidth = 2.15 + srvNorm * 0.65;
-  const targetX = clamp(clampedAim * maxWidth, -2.8, 2.8);
-  const targetZ = sideSign * clamp(3.35 + clampedPower * 2.15 + powNorm * 0.45, 3.2, 6.15);
+  // コース幅：FLXとタイミング品質が高いほどサイドライン際まで鋭く狙える
+  const maxWidth = 2.05 + flxNorm * 0.65 + (clampedTiming - 0.5) * 0.28;
+  const targetX = clamp(clampedAim * maxWidth, -2.82, 2.82);
+  const targetZ =
+    sideSign * clamp(3.3 + clampedPower * 2.15 + powNorm * 0.45 + (clampedTiming - 0.5) * 0.35, 3.2, 6.2);
 
-  // 球速（滞空時間）：SRV + POW で大幅に高速化
-  let flightTime = 1.46 - (srvNorm * 0.34 + powNorm * 0.12 + clampedPower * 0.22);
-  flightTime = clamp(flightTime, 0.74, 1.46);
+  // 球速（滞空時間）：POW + FLX + スワイプ威力 + タイミング品質で高速化
+  let flightTime =
+    1.48 - (serveSkill * 0.36 + powNorm * 0.1 + clampedPower * 0.2 + (clampedTiming - 0.5) * 0.14);
+  flightTime = clamp(flightTime, 0.72, 1.46);
 
-  // 変化量（SRV 60以上で顕著になるドライブ急降下＋横マグヌスカーブ）
-  const breakIntensity = clamp((srvNorm - 0.5) / 0.5, 0, 1);
-  const extraGravity = breakIntensity * (1.8 + clampedPower * 2.6); // 最大 +4.4 m/s^2 の急降下ドライブ
-  const curveDir = Math.abs(clampedAim) > 0.15 ? Math.sign(clampedAim) : (Math.random() < 0.5 ? 1 : -1);
-  const curveAccelX = curveDir * breakIntensity * (1.4 + clampedPower * 2.1); // 最大 ±3.5 m/s^2 の横カーブ
+  // 変化量（ドライブ急降下＋横マグヌスカーブ）
+  const breakIntensity = clamp((serveSkill - 0.48) / 0.52, 0, 1) * (0.65 + clampedTiming * 0.35);
+  const extraGravity = breakIntensity * (1.8 + clampedPower * 2.6);
+  const curveDir = Math.abs(clampedAim) > 0.15 ? Math.sign(clampedAim) : Math.random() < 0.5 ? 1 : -1;
+  const curveAccelX = curveDir * breakIntensity * (1.35 + clampedPower * 2.1);
 
   let traj = createTrajectory(origin, { x: targetX, y: 0, z: targetZ }, flightTime, {
     shotType: 'HORSE_SERVE',
-    power: serverStats?.POW ?? 65,
+    power: Math.round((serverStats?.POW ?? 65) * (0.85 + clampedTiming * 0.2)),
     extraGravity,
     curveAccelX,
   });
 
-  // 有効サーブが意図せずネット下部へ刺さらないよう最小限の弧を補正
   const minClearY = NET.HEIGHT + PHYSICS.BALL_RADIUS + 0.12;
   for (let i = 0; i < 6; i++) {
     if (!traj.netCheck.crossesNet || traj.netCheck.yAtNet >= minClearY) break;
     flightTime += 0.055;
     traj = createTrajectory(origin, { x: targetX, y: 0, z: targetZ }, flightTime, {
       shotType: 'HORSE_SERVE',
-      power: serverStats?.POW ?? 65,
+      power: Math.round((serverStats?.POW ?? 65) * (0.85 + clampedTiming * 0.2)),
       extraGravity,
       curveAccelX,
     });
@@ -277,85 +276,83 @@ export function createServeTrajectory(origin, options = {}) {
 }
 
 /**
- * 3種アタック（TAP / SCISSORS / ROLLING）の軌道生成
+ * 2種アタック（SCISSORS / ROLLING）の軌道生成
  * - POW: 球速（滞空短縮）＆深さ加速
  * - JMP: 高打点時の急角度叩き込みボーナス
- * - TEC: 左右コース幅＆ネット際タップの精密落とし
+ * - FLX: 左右コース幅の鋭さ
+ * - timingQuality: ジャンプ→空中アタックの打点一致度（0.5〜1.0）
  */
 export function createAttackTrajectory(attackType, origin, options = {}) {
-  const { aimX = 0, targetSide = 'opponent', attackerStats = null } = options;
+  const resolvedType = attackType === 'rolling' ? 'rolling' : 'scissors';
+  const {
+    aimX = 0,
+    timingQuality = 0.85,
+    targetSide = 'opponent',
+    attackerStats = null,
+  } = options;
   const sideSign = targetSide === 'opponent' ? -1 : 1;
 
   const powNorm = normStat(attackerStats, 'POW', 68);
   const jmpNorm = normStat(attackerStats, 'JMP', 68);
-  const tecNorm = normStat(attackerStats, 'TEC', 64);
+  const flxNorm = normStat(attackerStats, 'FLX', 64);
+  const tq = clamp(timingQuality, 0.5, 1.0);
 
-  // 高JMP選手は見た目だけでなく物理的な最高打点も引き上げられる
   const effectiveOriginY = origin.y + Math.max(0, (jmpNorm - 0.65) * 0.45);
   const strikeOrigin = { x: origin.x, y: effectiveOriginY, z: origin.z };
 
   let targetX = 0;
   let targetZ = sideSign * 4.0;
-  let flightTime = 0.72;
-  let shotLabel = 'ATTACK';
+  let flightTime = 0.62;
+  let shotLabel = 'SCISSORS';
   let extraGravity = 0;
 
-  if (attackType === 'tap') {
-    // タップ：TEC が高いほどネット際ギリギリ＆左右ライン際へ精密に落とせる
-    const widthRange = 2.2 + tecNorm * 0.62;
-    const defaultSide = origin.x >= 0 ? -1.55 : 1.55;
-    targetX = clamp(Math.abs(aimX) > 0.12 ? aimX * widthRange : defaultSide, -2.85, 2.85);
-    const dropDepth = 2.15 - (tecNorm - 0.5) * 0.62; // 高TECは Z=1.7m の超手前落とし！
-    targetZ = sideSign * clamp(dropDepth, 1.55, 2.55);
-    flightTime = ATTACKS.TAP.flightTime - (tecNorm - 0.55) * 0.08;
-    shotLabel = 'TAP';
-  } else if (attackType === 'scissors') {
-    // シザース：高打点＋POW＋TECで鋭角クロス・ストレートを射抜く
-    const widthRange = 2.35 + tecNorm * 0.52;
+  if (resolvedType === 'scissors') {
+    const widthRange = 2.35 + flxNorm * 0.52;
     const defaultCross = origin.x >= 0 ? -1.6 : 1.6;
     targetX = clamp(Math.abs(aimX) > 0.12 ? aimX * widthRange : defaultCross, -2.85, 2.85);
     const heightBonus = clamp((effectiveOriginY - 2.0) / 1.5, 0, 1);
-    const depth = 4.35 - heightBonus * 0.85 + powNorm * 0.8;
-    targetZ = sideSign * clamp(depth, 3.05, 5.75);
+    const depth = 4.35 - heightBonus * 0.85 + powNorm * 0.78;
+    targetZ = sideSign * clamp(depth, 3.0, 5.75);
     flightTime =
       ATTACKS.SCISSORS.flightTime -
-      (powNorm - 0.55) * 0.16 -
-      heightBonus * 0.06;
-    extraGravity = powNorm * 1.4;
+      (powNorm - 0.55) * 0.15 -
+      heightBonus * 0.06 -
+      (tq - 0.7) * 0.09;
+    extraGravity = powNorm * 1.45 * (0.8 + tq * 0.25);
     shotLabel = 'SCISSORS';
   } else {
-    // ローリング：高打点2.5m+から POW で超高速・急角度ドライブ叩き込み！
-    const widthRange = 2.25 + tecNorm * 0.55;
+    const widthRange = 2.25 + flxNorm * 0.55;
     targetX = clamp(aimX * widthRange, -2.85, 2.85);
     const heightBonus = clamp((effectiveOriginY - 2.4) / 1.4, 0, 1);
     const depth = 4.15 - heightBonus * 0.95 + powNorm * 0.65;
-    targetZ = sideSign * clamp(depth, 2.75, 5.45);
+    targetZ = sideSign * clamp(depth, 2.7, 5.45);
     flightTime =
       ATTACKS.ROLLING.flightTime -
       (powNorm - 0.55) * 0.18 -
-      heightBonus * 0.05;
-    extraGravity = 1.6 + powNorm * 2.4; // 強烈なトップスピン叩き落とし
+      heightBonus * 0.05 -
+      (tq - 0.7) * 0.08;
+    extraGravity = (1.6 + powNorm * 2.4) * (0.85 + tq * 0.25);
     shotLabel = 'ROLLING';
   }
 
-  flightTime = clamp(flightTime, 0.34, 1.25);
+  flightTime = clamp(flightTime, 0.32, 1.1);
+  const effPower = Math.round((attackerStats?.POW ?? 68) * (0.84 + tq * 0.22));
 
   let traj = createTrajectory(strikeOrigin, { x: targetX, y: 0, z: targetZ }, flightTime, {
     shotType: shotLabel,
-    attackType,
-    power: attackerStats?.POW ?? 68,
+    attackType: resolvedType,
+    power: effPower,
     extraGravity,
   });
 
-  // ローリング/シザース/タップが自爆ネットフォルトにならない最小補正（極端に低い打点を除く）
-  const minClear = NET.HEIGHT + PHYSICS.BALL_RADIUS + (attackType === 'tap' ? 0.16 : 0.08);
+  const minClear = NET.HEIGHT + PHYSICS.BALL_RADIUS + 0.08;
   for (let i = 0; i < 5; i++) {
     if (!traj.netCheck.crossesNet || traj.netCheck.yAtNet >= minClear) break;
     flightTime += 0.05;
     traj = createTrajectory(strikeOrigin, { x: targetX, y: 0, z: targetZ }, flightTime, {
       shotType: shotLabel,
-      attackType,
-      power: attackerStats?.POW ?? 68,
+      attackType: resolvedType,
+      power: effPower,
       extraGravity,
     });
   }
@@ -365,8 +362,6 @@ export function createAttackTrajectory(attackType, origin, options = {}) {
 
 /**
  * ネット通過時の空間ブロック衝突＆POW vs JMP/POW 突破判定
- * - ブロッカー JMP: ネット上の最高到達高さ（blockPeakY）と横壁幅を直接強化（韓国の鉄壁ブロック）
- * - アタッカー POW: ブロックを弾き飛ばす BLAST THROUGH 突破力を直接強化（マレーシアの強打粉砕）
  */
 export function evaluateBlockCollision(trajectory, blocker, attackerStats = null) {
   const net = trajectory?.netCheck;
@@ -374,31 +369,28 @@ export function evaluateBlockCollision(trajectory, blocker, attackerStats = null
     return { collided: false, outcome: 'clear', reboundTrajectory: null };
   }
 
-  // ネット際ブロックゾーン外なら不成立
   if (Math.abs(blocker.z) >= PHYSICS.BLOCK_ZONE_Z) {
     return { collided: false, outcome: 'clear', reboundTrajectory: null };
   }
 
   const blkJmpNorm = normStat(blocker.stats, 'JMP', 65);
   const blkPowNorm = normStat(blocker.stats, 'POW', 65);
-  const blkTecNorm = normStat(blocker.stats, 'TEC', 65);
+  const blkFlxNorm = normStat(blocker.stats, 'FLX', 65);
   const atkPowNorm = normStat(attackerStats, 'POW', (trajectory.power || 68) / 100);
   const atkJmpNorm = normStat(attackerStats, 'JMP', 68);
 
-  // 1. ブロック到達高さ＆横幅（JMP が大きく効く）
   const jumpElev = Math.max(0, blocker.jumpElevation || 0);
   const blockPeakY = blocker.isJumping
     ? 2.02 + jumpElev * 0.72 + blkJmpNorm * 0.58
     : 1.78 + blkJmpNorm * 0.14;
 
   const blockHalfWidth = blocker.isJumping
-    ? 0.52 + blkJmpNorm * 0.24 + blkTecNorm * 0.1
+    ? 0.52 + blkJmpNorm * 0.24 + blkFlxNorm * 0.1
     : 0.34;
 
   const dx = Math.abs(net.xAtNet - blocker.x);
   const heightMargin = blockPeakY - net.yAtNet;
 
-  // 横幅または高さが届かなければブロックの上／横を打ち抜く
   if (dx > blockHalfWidth || heightMargin < -0.1) {
     return {
       collided: false,
@@ -410,12 +402,10 @@ export function evaluateBlockCollision(trajectory, blocker, attackerStats = null
     };
   }
 
-  // 2. ブロック接触成立 → POW vs ブロック強度で 3分岐（STUFF_BLOCK / ONE_TOUCH / BLAST_THROUGH）
   const isCoreHit = dx <= blockHalfWidth * 0.55 && heightMargin >= 0.1;
   const attackType = trajectory.attackType;
 
-  const typePowerBonus =
-    attackType === 'rolling' ? 16 : attackType === 'scissors' ? 6 : attackType === 'tap' ? -18 : 0;
+  const typePowerBonus = attackType === 'rolling' ? 16 : attackType === 'scissors' ? 6 : 0;
   const attackForce = atkPowNorm * 100 + atkJmpNorm * 14 + typePowerBonus;
   const blockStrength =
     blkPowNorm * 46 +
@@ -438,7 +428,6 @@ export function evaluateBlockCollision(trajectory, blocker, attackerStats = null
   let reboundTrajectory;
 
   if (blocker.isJumping && isCoreHit && forceDiff < 14) {
-    // 完全シャットアウトブロック：攻撃側コートの手前〜中盤へ鋭く叩き返す
     outcome = 'stuff_block';
     const stuffTarget = {
       x: clamp(net.xAtNet + (net.xAtNet - blocker.x) * 1.4, -2.55, 2.55),
@@ -449,8 +438,7 @@ export function evaluateBlockCollision(trajectory, blocker, attackerStats = null
       shotType: 'STUFF_BLOCK',
       power: blocker.stats?.POW ?? 68,
     });
-  } else if (forceDiff >= 11 && attackType !== 'tap') {
-    // パワー突破（BLAST THROUGH）：浅いブロックを吹き飛ばし守備側コートへ強烈に弾き飛ばす
+  } else if (forceDiff >= 11) {
     outcome = 'blast_through';
     const blastTarget = {
       x: clamp(trajectory.target.x + (Math.random() * 2 - 1) * 0.7, -2.75, 2.75),
@@ -463,7 +451,6 @@ export function evaluateBlockCollision(trajectory, blocker, attackerStats = null
       power: attackerStats?.POW ?? 80,
     });
   } else {
-    // ワンタッチ：ブロックで球威を殺して守備側コートへ高く緩やかに跳ね上げる
     outcome = 'one_touch';
     const oneTouchTarget = {
       x: clamp(net.xAtNet * 0.65 + (Math.random() * 2 - 1) * 0.9, -2.4, 2.4),

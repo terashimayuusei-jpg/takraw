@@ -3,15 +3,20 @@ import { getAttackAvailability } from '../core/Trajectory.js';
 
 /**
  * スマホ横持ち専用アクション＆試合HUD（PCキーボード完全対応）
- * - 上部中央: コンパクトスコアボード（セット・スコア・デュース・サーブ権アイコン＆残数・タッチ数インジケータ）
+ * - 上部中央: コンパクトスコアボード（セット・スコア・デュース・1本交代サーブ権・タッチ数インジケータ）
  * - 中央: 得点時の大型カットイン（ROLLING SPIKE! / SHUTOUT BLOCK! / SERVICE ACE! / OUT! 等）
- * - 右下: 攻撃（TAP/SCISSORS/ROLLING＋高さゲージ）・守備（RECEIVE/BLOCK/切替）・サーブ（TOSS/KICK＋タイミングバー）・トスヒントの自動切替
- * - 試合終了時: 勝敗・各セットスコア・スタッツ・再戦ボタン付きリザルトモーダル
+ * - 右下:
+ *   - attack      : 高さゲージ ＋ 横3連ボタン [シザース] [ジャンプ] [ローリング]（ジャンプ→空中発動の2段階）
+ *   - defense     : 横3連ボタン [RECEIVE] [BLOCK] [切替]
+ *   - receive_tap : 画面タップ式サーブレシーブ案内
+ *   - serve       : トス要求ボタン / 上スワイプサーブ案内（PCフォールバックボタン付き）
+ *   - toss        : 右半面上スワイプトス案内
  */
 export class LandscapeHUD {
   /**
    * @param {Object} [callbacks]
-   * @param {(type: 'tap' | 'scissors' | 'rolling') => void} [callbacks.onAttack]
+   * @param {(type: 'scissors' | 'rolling') => void} [callbacks.onAttack]
+   * @param {() => void} [callbacks.onJump]
    * @param {() => void} [callbacks.onReceive]
    * @param {() => void} [callbacks.onBlock]
    * @param {() => void} [callbacks.onSwitchRole]
@@ -21,6 +26,7 @@ export class LandscapeHUD {
   constructor(callbacks = {}) {
     this.callbacks = {
       onAttack: callbacks.onAttack || null,
+      onJump: callbacks.onJump || null,
       onReceive: callbacks.onReceive || null,
       onBlock: callbacks.onBlock || null,
       onSwitchRole: callbacks.onSwitchRole || null,
@@ -28,9 +34,10 @@ export class LandscapeHUD {
       onRematch: callbacks.onRematch || null,
     };
 
-    this.mode = 'idle'; // 'attack' | 'defense' | 'toss' | 'serve' | 'idle'
+    this.mode = 'idle'; // 'attack' | 'defense' | 'receive_tap' | 'toss' | 'serve' | 'idle'
     this.availability = { tap: false, scissors: false, rolling: false, ballHeight: 0 };
     this.inAttackReach = false;
+    this.isAirborne = false;
     this.inBlockZone = false;
     this._serveCanTrigger = false;
 
@@ -211,7 +218,6 @@ export class LandscapeHUD {
         display: inline-block;
       }
 
-      /* サーブ権アイコン */
       .hud-serve-icon {
         width: 14px;
         height: 14px;
@@ -229,7 +235,6 @@ export class LandscapeHUD {
         transform: scale(1);
       }
 
-      /* スコアボード下段：サーブ残数＋タッチ数インジケータ */
       .hud-score-sub {
         display: flex;
         align-items: center;
@@ -326,7 +331,7 @@ export class LandscapeHUD {
         transform: skewX(10deg);
       }
 
-      /* 中央上部の小型コールアウト（通常通知用） */
+      /* 中央上部の小型コールアウト */
       .hud-callout {
         position: absolute;
         top: 17%;
@@ -364,8 +369,8 @@ export class LandscapeHUD {
       /* ===== 右下アクションドック ===== */
       .hud-action-dock {
         position: absolute;
-        right: max(18px, env(safe-area-inset-right));
-        bottom: max(18px, env(safe-area-inset-bottom));
+        right: max(16px, env(safe-area-inset-right));
+        bottom: max(16px, env(safe-area-inset-bottom));
         display: flex;
         align-items: flex-end;
         gap: 12px;
@@ -383,11 +388,11 @@ export class LandscapeHUD {
 
       /* ボール高さインジケーター（2.5m ROLLING解禁ライン） */
       .hud-height-meter {
-        width: 44px;
-        height: 128px;
-        padding: 6px 5px;
+        width: 42px;
+        height: 118px;
+        padding: 5px 4px;
         border-radius: 12px;
-        background: rgba(11, 15, 23, 0.78);
+        background: rgba(11, 15, 23, 0.8);
         border: 1px solid rgba(148, 163, 184, 0.28);
         backdrop-filter: blur(6px);
         -webkit-backdrop-filter: blur(6px);
@@ -399,8 +404,8 @@ export class LandscapeHUD {
 
       .hud-height-track {
         position: relative;
-        width: 12px;
-        height: 86px;
+        width: 11px;
+        height: 78px;
         border-radius: 999px;
         background: rgba(30, 41, 59, 0.9);
         overflow: hidden;
@@ -440,15 +445,71 @@ export class LandscapeHUD {
         color: #fb7185;
       }
 
-      .hud-btn-grid {
+      /* 横3連ボタンコンテナ（アタック・守備共通） */
+      .hud-attack-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 7px;
+      }
+
+      .hud-air-status {
+        width: 100%;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(11, 15, 23, 0.82);
+        border: 1px solid rgba(148, 163, 184, 0.3);
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 10px;
+        font-weight: 800;
+        color: #cbd5e1;
+      }
+
+      .hud-air-status.is-airborne {
+        border-color: #fde047;
+        color: #fef08a;
+        box-shadow: 0 0 12px rgba(250, 204, 21, 0.35);
+      }
+
+      .hud-air-track {
         position: relative;
-        width: 222px;
-        height: 148px;
+        flex: 1;
+        height: 6px;
+        border-radius: 999px;
+        background: rgba(30, 41, 59, 0.9);
+        overflow: hidden;
+      }
+
+      .hud-air-sweet {
+        position: absolute;
+        left: 32%;
+        width: 36%;
+        top: 0;
+        bottom: 0;
+        background: rgba(250, 204, 21, 0.35);
+      }
+
+      .hud-air-fill {
+        position: relative;
+        width: 0%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #38bdf8, #fde047, #f43f5e);
+        transition: width 30ms linear;
+      }
+
+      .hud-btn-row {
+        display: flex;
+        flex-direction: row;
+        align-items: flex-end;
+        gap: 10px;
       }
 
       .hud-btn {
         pointer-events: auto;
-        position: absolute;
+        position: relative;
         width: 78px;
         height: 78px;
         border-radius: 50%;
@@ -466,7 +527,7 @@ export class LandscapeHUD {
         -webkit-backdrop-filter: blur(6px);
         transition: transform 90ms ease, box-shadow 130ms ease, border-color 130ms ease,
           background 130ms ease, opacity 130ms ease, color 130ms ease;
-        opacity: 0.44;
+        opacity: 0.42;
         filter: saturate(0.35);
       }
 
@@ -474,28 +535,30 @@ export class LandscapeHUD {
         transform: scale(0.92);
       }
 
+      .hud-btn.btn-jump {
+        width: 84px;
+        height: 84px;
+        margin-bottom: 6px;
+      }
+
       .hud-btn-key {
         font-size: 9px;
         font-weight: 700;
-        opacity: 0.72;
+        opacity: 0.76;
       }
 
       .hud-btn-name {
-        font-size: 12px;
+        font-size: 13px;
         font-weight: 900;
-        letter-spacing: 0.03em;
+        letter-spacing: 0.02em;
         line-height: 1.1;
       }
 
       .hud-btn-sub {
         font-size: 9px;
-        font-weight: 600;
-        opacity: 0.85;
+        font-weight: 700;
+        opacity: 0.88;
       }
-
-      .hud-btn-pos-left { left: 0; bottom: 6px; }
-      .hud-btn-pos-center { left: 72px; bottom: 62px; }
-      .hud-btn-pos-right { right: 0; bottom: 12px; }
 
       .hud-btn.is-ready {
         opacity: 1;
@@ -503,27 +566,37 @@ export class LandscapeHUD {
         color: #ffffff;
       }
 
-      .hud-btn.btn-tap.is-ready {
-        background: radial-gradient(circle at 35% 30%, rgba(16, 185, 129, 0.92), rgba(6, 95, 70, 0.86));
+      .hud-btn.btn-jump.is-ready {
+        background: radial-gradient(circle at 35% 30%, rgba(16, 185, 129, 0.95), rgba(4, 120, 87, 0.9));
         border-color: #6ee7b7;
-        box-shadow: 0 0 20px rgba(16, 185, 129, 0.65), inset 0 0 12px rgba(255, 255, 255, 0.25);
+        box-shadow: 0 0 22px rgba(16, 185, 129, 0.72), inset 0 0 12px rgba(255, 255, 255, 0.28);
+      }
+
+      .hud-btn.btn-jump.is-airborne {
+        opacity: 0.92;
+        filter: saturate(1.1);
+        color: #fef08a;
+        background: radial-gradient(circle at 35% 30%, rgba(234, 179, 8, 0.45), rgba(113, 63, 18, 0.65));
+        border-color: #fde047;
+        box-shadow: 0 0 16px rgba(250, 204, 21, 0.45);
       }
 
       .hud-btn.btn-scissors.is-ready {
-        background: radial-gradient(circle at 35% 30%, rgba(14, 165, 233, 0.95), rgba(29, 78, 216, 0.88));
+        background: radial-gradient(circle at 35% 30%, rgba(14, 165, 233, 0.96), rgba(29, 78, 216, 0.9));
         border-color: #7dd3fc;
-        box-shadow: 0 0 22px rgba(56, 189, 248, 0.72), inset 0 0 12px rgba(255, 255, 255, 0.25);
+        box-shadow: 0 0 24px rgba(56, 189, 248, 0.78), inset 0 0 12px rgba(255, 255, 255, 0.28);
+        animation: atk-pulse 0.7s ease-in-out infinite;
       }
 
       .hud-btn.btn-rolling.is-ready {
         background: radial-gradient(circle at 35% 30%, rgba(244, 63, 94, 0.96), rgba(180, 83, 9, 0.92));
         border-color: #fde047;
-        box-shadow: 0 0 26px rgba(244, 63, 94, 0.85), 0 0 12px rgba(253, 224, 71, 0.65),
+        box-shadow: 0 0 26px rgba(244, 63, 94, 0.88), 0 0 12px rgba(253, 224, 71, 0.7),
           inset 0 0 14px rgba(255, 255, 255, 0.3);
-        animation: rolling-pulse 0.85s ease-in-out infinite;
+        animation: atk-pulse 0.65s ease-in-out infinite;
       }
 
-      @keyframes rolling-pulse {
+      @keyframes atk-pulse {
         0%, 100% { transform: scale(1); }
         50% { transform: scale(1.06); }
       }
@@ -550,14 +623,28 @@ export class LandscapeHUD {
       .hud-serve-box {
         display: flex;
         flex-direction: column;
-        align-items: center;
+        align-items: flex-end;
         gap: 8px;
+      }
+
+      .hud-serve-guide {
+        padding: 7px 13px;
+        border-radius: 12px;
+        background: rgba(11, 15, 23, 0.82);
+        border: 1.5px solid rgba(250, 204, 21, 0.55);
+        color: #fef08a;
+        font-size: 11px;
+        font-weight: 800;
+        text-align: right;
+        line-height: 1.4;
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
       }
 
       .hud-serve-btn {
         pointer-events: auto;
-        width: 102px;
-        height: 102px;
+        width: 96px;
+        height: 96px;
         border-radius: 50%;
         border: 2.5px solid #fde047;
         background: radial-gradient(circle at 35% 30%, rgba(250, 204, 21, 0.95), rgba(180, 83, 9, 0.92));
@@ -569,7 +656,7 @@ export class LandscapeHUD {
         gap: 2px;
         cursor: pointer;
         touch-action: none;
-        box-shadow: 0 0 26px rgba(250, 204, 21, 0.72), inset 0 0 14px rgba(255, 255, 255, 0.3);
+        box-shadow: 0 0 24px rgba(250, 204, 21, 0.68), inset 0 0 14px rgba(255, 255, 255, 0.3);
         transition: transform 90ms ease, opacity 130ms ease;
       }
 
@@ -578,19 +665,45 @@ export class LandscapeHUD {
       }
 
       .hud-serve-btn.is-disabled {
-        opacity: 0.42;
-        filter: saturate(0.35);
+        opacity: 0.38;
+        filter: saturate(0.3);
         box-shadow: none;
       }
 
-      .hud-serve-guide {
-        padding: 4px 10px;
-        border-radius: 999px;
-        background: rgba(11, 15, 23, 0.78);
-        border: 1px solid rgba(250, 204, 21, 0.45);
-        color: #fef08a;
+      .hud-serve-btn.is-compact {
+        width: 72px;
+        height: 72px;
+        opacity: 0.85;
+      }
+
+      /* 画面タップ式サーブレシーブプロンプト */
+      .hud-receive-tap-hint {
+        display: none;
+        padding: 12px 18px;
+        border-radius: 14px;
+        background: rgba(14, 165, 233, 0.22);
+        border: 2px solid rgba(56, 189, 248, 0.88);
+        color: #e0f2fe;
+        font-size: 13px;
+        font-weight: 900;
+        text-align: center;
+        line-height: 1.4;
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
+        box-shadow: 0 0 24px rgba(56, 189, 248, 0.45);
+        animation: atk-pulse 0.85s ease-in-out infinite;
+      }
+
+      .hud-receive-tap-hint.is-active {
+        display: block;
+      }
+
+      .hud-receive-tap-hint span {
+        display: block;
         font-size: 10px;
         font-weight: 700;
+        color: #bae6fd;
+        margin-top: 2px;
       }
 
       /* トスモード時プロンプト */
@@ -750,14 +863,13 @@ export class LandscapeHUD {
     this.topLeft.appendChild(this.phasePill);
     this.root.appendChild(this.topLeft);
 
-    // 2. 上部中央：コンパクトスコアボード＋サーブ権＋タッチ数インジケータ
+    // 2. 上部中央：コンパクトスコアボード
     this.scoreboard = document.createElement('div');
     this.scoreboard.className = 'hud-scoreboard';
 
     const scoreMain = document.createElement('div');
     scoreMain.className = 'hud-score-main';
 
-    // 自陣側
     const playerCol = document.createElement('div');
     playerCol.className = 'hud-team-col';
     this.playerServeIcon = document.createElement('span');
@@ -771,14 +883,12 @@ export class LandscapeHUD {
     this.playerScoreEl = this._makeEl('span', 'hud-score-num', '0');
     playerCol.append(this.playerServeIcon, playerTag, playerSetsWrap, this.playerScoreEl);
 
-    // 中央セット＆デュース表示
     const centerCol = document.createElement('div');
     centerCol.className = 'hud-score-center';
     this.setLabelEl = this._makeEl('span', 'hud-set-label', 'SET 1');
     this.deuceBadgeEl = this._makeEl('span', 'hud-deuce-badge', 'DEUCE');
     centerCol.append(this.setLabelEl, this.deuceBadgeEl);
 
-    // 相手側
     const oppCol = document.createElement('div');
     oppCol.className = 'hud-team-col';
     this.oppScoreEl = this._makeEl('span', 'hud-score-num', '0');
@@ -794,23 +904,19 @@ export class LandscapeHUD {
 
     scoreMain.append(playerCol, centerCol, oppCol);
 
-    // 下段：サーブ残数＋タッチ数インジケータ
+    // 下段：サーブ権（1本交代）＋タッチ数インジケータ
     const scoreSub = this._makeEl('div', 'hud-score-sub');
 
     const serveGroup = this._makeEl('div', 'hud-sub-group');
-    this.serveLabelEl = this._makeEl('span', '', 'SRV');
-    this.servePips = [
-      this._makeEl('span', 'hud-pip'),
-      this._makeEl('span', 'hud-pip'),
-      this._makeEl('span', 'hud-pip'),
-    ];
-    serveGroup.append(this.serveLabelEl, ...this.servePips);
+    this.serveLabelEl = this._makeEl('span', '', 'YOU SRV');
+    this.servePip = this._makeEl('span', 'hud-pip serve-on');
+    serveGroup.append(this.servePip, this.serveLabelEl);
 
     const divider = this._makeEl('span', '', '|');
     divider.style.opacity = '0.35';
 
     const touchGroup = this._makeEl('div', 'hud-sub-group');
-    this.touchLabelEl = this._makeEl('span', '', 'TOUCH');
+    this.touchLabelEl = this._makeEl('span', '', 'TOUCH 0/3');
     this.touchPips = [
       this._makeEl('span', 'hud-pip'),
       this._makeEl('span', 'hud-pip'),
@@ -839,7 +945,7 @@ export class LandscapeHUD {
     // 5. 右下アクションドック
     this.actionDock = this._makeEl('div', 'hud-action-dock');
 
-    // --- 攻撃クラスター ---
+    // --- 攻撃クラスター（高さゲージ ＋ 横3連：[シザース] [ジャンプ] [ローリング]） ---
     this.attackCluster = this._makeEl('div', 'hud-cluster');
 
     const heightMeter = this._makeEl('div', 'hud-height-meter');
@@ -851,68 +957,79 @@ export class LandscapeHUD {
     this.heightVal = this._makeEl('div', 'hud-height-val', '0.0m');
     heightMeter.append(heightTag, heightTrack, this.heightVal);
 
-    const attackGrid = this._makeEl('div', 'hud-btn-grid');
-    this.btnTap = this._createButton({
-      className: 'hud-btn btn-tap hud-btn-pos-left',
-      keyHint: 'J',
-      label: 'TAP',
-      sub: '1.2-2.8m',
-      onPress: () => this._triggerAttack('tap'),
-    });
+    const attackCol = this._makeEl('div', 'hud-attack-col');
+
+    this.airStatusEl = this._makeEl('div', 'hud-air-status');
+    this.airStatusLabel = this._makeEl('span', '', '1st ジャンプ');
+    const airTrack = this._makeEl('div', 'hud-air-track');
+    const airSweet = this._makeEl('div', 'hud-air-sweet');
+    this.airFill = this._makeEl('div', 'hud-air-fill');
+    airTrack.append(airSweet, this.airFill);
+    this.airStatusEl.append(this.airStatusLabel, airTrack);
+
+    const attackRow = this._makeEl('div', 'hud-btn-row');
     this.btnScissors = this._createButton({
-      className: 'hud-btn btn-scissors hud-btn-pos-center',
-      keyHint: 'K',
-      label: 'SCISSORS',
-      sub: '1.6-3.2m',
+      className: 'hud-btn btn-scissors',
+      keyHint: 'J',
+      label: 'シザース',
+      sub: '跳んで発動',
       onPress: () => this._triggerAttack('scissors'),
     });
+    this.btnJump = this._createButton({
+      className: 'hud-btn btn-jump is-ready',
+      keyHint: 'K / SPC',
+      label: 'ジャンプ',
+      sub: '1st 跳躍',
+      onPress: () => this._triggerJump(),
+    });
     this.btnRolling = this._createButton({
-      className: 'hud-btn btn-rolling hud-btn-pos-right',
+      className: 'hud-btn btn-rolling',
       keyHint: 'L',
-      label: 'ROLLING',
-      sub: '2.5m+限定',
+      label: 'ローリング',
+      sub: '2.5m+跳躍',
       onPress: () => this._triggerAttack('rolling'),
     });
-    attackGrid.append(this.btnTap, this.btnScissors, this.btnRolling);
-    this.attackCluster.append(heightMeter, attackGrid);
+    attackRow.append(this.btnScissors, this.btnJump, this.btnRolling);
+    attackCol.append(this.airStatusEl, attackRow);
+    this.attackCluster.append(heightMeter, attackCol);
 
-    // --- 守備クラスター ---
+    // --- 守備クラスター（横3連：[RECEIVE] [BLOCK] [切替]） ---
     this.defenseCluster = this._makeEl('div', 'hud-cluster');
-    const defenseGrid = this._makeEl('div', 'hud-btn-grid');
+    const defenseRow = this._makeEl('div', 'hud-btn-row');
     this.btnReceive = this._createButton({
-      className: 'hud-btn btn-receive hud-btn-pos-left is-ready',
+      className: 'hud-btn btn-receive is-ready',
       keyHint: 'J',
       label: 'RECEIVE',
       sub: 'レシーブ',
       onPress: () => this.callbacks.onReceive && this.callbacks.onReceive(),
     });
     this.btnBlock = this._createButton({
-      className: 'hud-btn btn-block hud-btn-pos-center is-ready',
+      className: 'hud-btn btn-block is-ready',
       keyHint: 'K',
       label: 'BLOCK',
       sub: 'ネット際',
       onPress: () => this.callbacks.onBlock && this.callbacks.onBlock(),
     });
     this.btnSwitch = this._createButton({
-      className: 'hud-btn btn-switch hud-btn-pos-right is-ready',
+      className: 'hud-btn btn-switch is-ready',
       keyHint: 'SPACE',
       label: '切替',
       sub: '前衛⇔後衛',
       onPress: () => this.callbacks.onSwitchRole && this.callbacks.onSwitchRole(),
     });
-    defenseGrid.append(this.btnReceive, this.btnBlock, this.btnSwitch);
-    this.defenseCluster.appendChild(defenseGrid);
+    defenseRow.append(this.btnReceive, this.btnBlock, this.btnSwitch);
+    this.defenseCluster.appendChild(defenseRow);
 
     // --- サーブクラスター ---
     this.serveCluster = this._makeEl('div', 'hud-cluster');
     const serveBox = this._makeEl('div', 'hud-serve-box');
-    this.serveGuideEl = this._makeEl('div', 'hud-serve-guide', '左スティックでコース狙い');
+    this.serveGuideEl = this._makeEl('div', 'hud-serve-guide', 'タップまたはボタンでトス要求');
     this.btnServe = document.createElement('button');
     this.btnServe.type = 'button';
     this.btnServe.className = 'hud-serve-btn';
     this.btnServeKey = this._makeEl('span', 'hud-btn-key', '[SPACE / J]');
     this.btnServeLabel = this._makeEl('span', 'hud-btn-name', 'SERVE TOSS');
-    this.btnServeLabel.style.fontSize = '13px';
+    this.btnServeLabel.style.fontSize = '12px';
     this.btnServeSub = this._makeEl('span', 'hud-btn-sub', 'トス要求');
     this.btnServe.append(this.btnServeKey, this.btnServeLabel, this.btnServeSub);
     this.btnServe.addEventListener(
@@ -927,15 +1044,21 @@ export class LandscapeHUD {
     serveBox.append(this.serveGuideEl, this.btnServe);
     this.serveCluster.appendChild(serveBox);
 
+    // --- 画面タップ式サーブレシーブプロンプト ---
+    this.receiveTapHintEl = this._makeEl('div', 'hud-receive-tap-hint');
+    this.receiveTapHintEl.innerHTML =
+      'TAP TO RECEIVE!<span>タイミングよく画面タップでレシーブ（PC: SPACE / J）</span>';
+
     // --- トス待機ヒント ---
     this.tossHintEl = this._makeEl('div', 'hud-toss-hint');
     this.tossHintEl.innerHTML =
-      '▲ 右半面を上スワイプでトス<span>小/速=クイック(シザース向き) ・ 大/長=高ロブ(2.5m+ローリング解禁) ・ 左右=振り分け</span>';
+      '▲ 右半面を上スワイプでトス<span>小/速=クイック ・ 大/長=高ロブ(2.5m+ローリング) ・ 左右=コース</span>';
 
     this.actionDock.append(
       this.attackCluster,
       this.defenseCluster,
       this.serveCluster,
+      this.receiveTapHintEl,
       this.tossHintEl
     );
     this.root.appendChild(this.actionDock);
@@ -1000,8 +1123,16 @@ export class LandscapeHUD {
     return btn;
   }
 
+  _triggerJump() {
+    if (this.mode !== 'attack' || this.isAirborne) return;
+    if (this.callbacks.onJump) {
+      this.callbacks.onJump();
+    }
+  }
+
   _triggerAttack(type) {
     if (this.mode !== 'attack') return;
+    if (!this.isAirborne) return;
     if (!this.availability[type]) return;
     if (this.callbacks.onAttack) {
       this.callbacks.onAttack(type);
@@ -1027,13 +1158,21 @@ export class LandscapeHUD {
         return;
       }
 
+      if (this.mode === 'receive_tap') {
+        if (e.code === 'Space' || e.code === 'KeyJ') {
+          e.preventDefault();
+          if (this.callbacks.onReceive) this.callbacks.onReceive();
+        }
+        return;
+      }
+
       if (this.mode === 'attack') {
         if (e.code === 'KeyJ') {
           e.preventDefault();
-          this._triggerAttack('tap');
-        } else if (e.code === 'KeyK') {
-          e.preventDefault();
           this._triggerAttack('scissors');
+        } else if (e.code === 'KeyK' || e.code === 'Space') {
+          e.preventDefault();
+          this._triggerJump();
         } else if (e.code === 'KeyL') {
           e.preventDefault();
           this._triggerAttack('rolling');
@@ -1059,13 +1198,14 @@ export class LandscapeHUD {
   }
 
   /**
-   * HUDモード切替 ('attack' | 'defense' | 'toss' | 'serve' | 'idle')
+   * HUDモード切替 ('attack' | 'defense' | 'receive_tap' | 'toss' | 'serve' | 'idle')
    */
   setMode(mode) {
     this.mode = mode;
     this.attackCluster.classList.toggle('is-active', mode === 'attack');
     this.defenseCluster.classList.toggle('is-active', mode === 'defense');
     this.serveCluster.classList.toggle('is-active', mode === 'serve');
+    this.receiveTapHintEl.classList.toggle('is-active', mode === 'receive_tap');
     this.tossHintEl.classList.toggle('is-active', mode === 'toss');
   }
 
@@ -1085,8 +1225,7 @@ export class LandscapeHUD {
   }
 
   /**
-   * スコアボード・サーブ権アイコン・タッチ数インジケータを更新
-   * @param {ReturnType<import('../core/MatchEngine.js').MatchEngine['getSnapshot']>} snap
+   * スコアボード・1本交代サーブ権アイコン・タッチ数インジケータを更新
    */
   updateScoreboard(snap) {
     if (!snap) return;
@@ -1096,7 +1235,6 @@ export class LandscapeHUD {
     this.setLabelEl.textContent = `SET ${snap.currentSet}`;
     this.deuceBadgeEl.classList.toggle('is-active', Boolean(snap.isDeuce));
 
-    // セット獲得ドット
     this.playerSetDots.forEach((dot, idx) => {
       dot.className = idx < snap.sets.player ? 'hud-set-dot won-player' : 'hud-set-dot';
     });
@@ -1104,15 +1242,12 @@ export class LandscapeHUD {
       dot.className = idx < snap.sets.opponent ? 'hud-set-dot won-opponent' : 'hud-set-dot';
     });
 
-    // サーブ権アイコン＆残りサーブ数
-    this.playerServeIcon.classList.toggle('is-serving', snap.servingTeam === 'player');
-    this.oppServeIcon.classList.toggle('is-serving', snap.servingTeam === 'opponent');
-    this.serveLabelEl.textContent = snap.servingTeam === 'player' ? 'YOU SRV' : 'CPU SRV';
-    this.servePips.forEach((pip, idx) => {
-      pip.className = idx < snap.servesRemaining ? 'hud-pip serve-on' : 'hud-pip';
-    });
+    const isPlayerServing = snap.servingTeam === 'player';
+    this.playerServeIcon.classList.toggle('is-serving', isPlayerServing);
+    this.oppServeIcon.classList.toggle('is-serving', !isPlayerServing);
+    this.serveLabelEl.textContent = isPlayerServing ? 'YOU SRV' : 'CPU SRV';
+    this.servePip.className = 'hud-pip serve-on';
 
-    // タッチ数インジケータ (0..3)
     const activeTeam = snap.rallyTouchTeam;
     const count = snap.touchCount || 0;
     this.touchLabelEl.textContent =
@@ -1135,47 +1270,87 @@ export class LandscapeHUD {
   }
 
   /**
-   * サーブ用HUDボタンの状態更新
+   * サーブ用HUDの状態更新（上スワイプサーブ対応）
    */
   updateServeState({ phase, isPlayerServing }) {
     this._serveCanTrigger = Boolean(isPlayerServing);
     this.btnServe.classList.toggle('is-disabled', !isPlayerServing);
+    this.btnServe.classList.toggle('is-compact', Boolean(isPlayerServing && phase !== 'wait'));
 
     if (!isPlayerServing) {
-      this.btnServeLabel.textContent = 'CPU SERVE';
-      this.btnServeSub.textContent = 'レシーブ構え';
-      this.serveGuideEl.textContent = '相手サーブに備えて位置取り';
+      this.btnServe.style.display = 'none';
+      this.serveGuideEl.innerHTML = 'CPU SERVE<br>飛来したら画面タップでレシーブ！';
       return;
     }
 
+    this.btnServe.style.display = 'flex';
     if (phase === 'wait') {
       this.btnServeLabel.textContent = 'SERVE TOSS';
-      this.btnServeSub.textContent = 'フィーダー投入';
-      this.serveGuideEl.textContent = '押してフィーダーからトスを呼ぶ';
+      this.btnServeSub.textContent = 'トス要求';
+      this.serveGuideEl.innerHTML = '画面タップ or ボタンで右前衛からトス！';
     } else {
-      this.btnServeLabel.textContent = 'KICK!';
-      this.btnServeSub.textContent = 'ホースサーブ';
-      this.serveGuideEl.textContent = '左入力でコース指定 → タイミングよく蹴る！';
+      this.btnServeLabel.textContent = 'KICK';
+      this.btnServeSub.textContent = 'PC補助';
+      this.serveGuideEl.innerHTML =
+        '▲ 画面を上スワイプでホースサーブ！<br>左右=コース ・ 速さ/距離=威力';
     }
   }
 
   /**
-   * 攻撃3タッチ目：ボール高さに応じて発動可能な技ボタンのみ発光（ROLLINGは 2.5m+ 限定）
+   * 攻撃3タッチ目：ジャンプ→空中アタック（シザース / ローリング）2段階状態を更新
+   * @param {number} ballHeight
+   * @param {boolean} [inReach=true]
+   * @param {{ isAirborne?: boolean, jumpProgress?: number, attackerStats?: Object | null }} [options]
    */
-  updateAttackState(ballHeight, inReach = true) {
+  updateAttackState(ballHeight, inReach = true, options = {}) {
+    const isAirborne = Boolean(options.isAirborne);
+    const jumpProgress = Math.max(0, Math.min(1, options.jumpProgress ?? 0));
+    const avail = getAttackAvailability(ballHeight, options.attackerStats || null);
+
     this.inAttackReach = inReach;
-    const avail = getAttackAvailability(ballHeight);
+    this.isAirborne = isAirborne;
     this.availability = {
       ballHeight: avail.ballHeight,
-      tap: inReach && avail.tap,
-      scissors: inReach && avail.scissors,
-      rolling: inReach && avail.rolling,
+      tap: false,
+      scissors: isAirborne && inReach && avail.scissors,
+      rolling: isAirborne && inReach && avail.rolling,
     };
 
-    this.btnTap.classList.toggle('is-ready', this.availability.tap);
+    // ジャンプボタン
+    this.btnJump.classList.toggle('is-ready', !isAirborne);
+    this.btnJump.classList.toggle('is-airborne', isAirborne);
+    const jumpSub = this.btnJump.querySelector('.hud-btn-sub');
+    if (jumpSub) {
+      jumpSub.textContent = isAirborne ? '滞空中！' : inReach ? '今だ跳べ！' : '1st 跳躍';
+    }
+
+    // シザース＆ローリング（ジャンプ中かつ高さ＆リーチ成立時のみ発光）
     this.btnScissors.classList.toggle('is-ready', this.availability.scissors);
     this.btnRolling.classList.toggle('is-ready', this.availability.rolling);
 
+    const sciSub = this.btnScissors.querySelector('.hud-btn-sub');
+    if (sciSub) {
+      sciSub.textContent = this.availability.scissors
+        ? '発動OK!'
+        : isAirborne
+          ? '打点待ち'
+          : '跳んで発動';
+    }
+    const rolSub = this.btnRolling.querySelector('.hud-btn-sub');
+    if (rolSub) {
+      rolSub.textContent = this.availability.rolling
+        ? '発動OK!'
+        : isAirborne
+          ? '2.5m+待ち'
+          : '2.5m+跳躍';
+    }
+
+    // 空中滞空ゲージ更新
+    this.airStatusEl.classList.toggle('is-airborne', isAirborne);
+    this.airStatusLabel.textContent = isAirborne ? 'AIRBORNE → 技選択!' : '1st ジャンプ → 技';
+    this.airFill.style.width = isAirborne ? `${Math.round(jumpProgress * 100)}%` : '0%';
+
+    // 高さゲージ更新
     const clampedH = Math.max(0, Math.min(4.2, avail.ballHeight));
     this.heightFill.style.height = `${((clampedH / 4.2) * 100).toFixed(1)}%`;
     this.heightVal.textContent = `${avail.ballHeight.toFixed(1)}m`;
@@ -1198,9 +1373,6 @@ export class LandscapeHUD {
     }
   }
 
-  /**
-   * 得点時・セット獲得時の大型カットイン表示
-   */
   showCutIn(title, subtitle = '', accentColor = '#fde047', durationMs = 1550) {
     this.cutinTitle.textContent = title;
     this.cutinSub.textContent = subtitle;
@@ -1217,9 +1389,6 @@ export class LandscapeHUD {
     }, durationMs);
   }
 
-  /**
-   * ラリー中の小型コールアウト表示
-   */
   showCallout(title, subtitle = '', accentColor = '#38bdf8', durationMs = 1150) {
     this.calloutTitle.textContent = title;
     this.calloutSub.textContent = subtitle;
@@ -1235,9 +1404,6 @@ export class LandscapeHUD {
     }, durationMs);
   }
 
-  /**
-   * 試合終了リザルトモーダルを表示
-   */
   showMatchResult(snap) {
     const isWin = snap.matchWinner === 'player';
     this.resultBannerEl.textContent = isWin ? 'VICTORY!' : 'DEFEAT';
@@ -1255,13 +1421,14 @@ export class LandscapeHUD {
     }
 
     const pStats = snap.stats.player;
+    const oStats = snap.stats.opponent;
     const statItems = [
       { label: 'ROLLING', val: pStats.rolling },
+      { label: 'SCISSORS', val: pStats.scissors },
       { label: 'SHUTOUT BLOCK', val: pStats.block },
       { label: 'SERVICE ACE', val: pStats.ace },
-      { label: 'SCISSORS', val: pStats.scissors },
-      { label: 'TAP SHOT', val: pStats.tap },
-      { label: 'TOTAL PTS', val: pStats.points },
+      { label: 'YOU PTS', val: pStats.points },
+      { label: 'CPU PTS', val: oStats.points },
     ];
 
     this.resultStatsEl.innerHTML = '';

@@ -3,9 +3,12 @@ import { TOSS } from '../config.js';
 /**
  * マルチタッチ完全分離（pointerId管理）入力アダプター
  * - 左半面: フローティング仮想ジョイスティック（押した位置が中心）
- * - 右半面: 上方向スワイプによるトス制御（距離/速度 → クイック0.75s〜ロブ1.55s、横成分 → X=-2.2〜+2.2）
- *           スワイプ中は方向・コース・高さの視覚ガイドを表示
- * - PCフォールバック: WASD/矢印移動 ＋ 右ドラッグ（または右半面左ドラッグ）でトススワイプ
+ * - 右半面 / 画面タップ: 試合フェーズに応じた自動切替
+ *   1) 'toss'        : 上方向スワイプによる2タッチ目トス制御（距離/速度 → クイック〜ハイロブ、横 → コース）
+ *   2) 'serve'       : 上方向スワイプによるホースサーブ発射（横 → 狙いコース、速度/距離 → 威力）
+ *                      ※ SERVE_WAIT 中の単タップでトス要求コールバックも発火
+ *   3) 'receive_tap' : 相手サーブに対する画面タップ式レシーブ（即反応＋波紋エフェクト）
+ * - PCフォールバック: WASD/矢印移動 ＋ 右ドラッグ（または右半面左ドラッグ）でスワイプ、クリックでタップ
  */
 export class InputAdapter {
   /**
@@ -25,9 +28,13 @@ export class InputAdapter {
     this.stickOrigin = { x: 0, y: 0 };
     this.stickVector = { x: 0, z: 0 };
 
+    // 右半面ジェスチャーモード: 'toss' | 'serve' | 'receive_tap' | 'idle'
+    this.gestureMode = 'toss';
+
     // 右半面スワイプ状態
     this.swipeState = {
       active: false,
+      modeAtStart: 'toss',
       startX: 0,
       startY: 0,
       currX: 0,
@@ -40,14 +47,34 @@ export class InputAdapter {
     this.keys = new Set();
 
     // コールバックフック
-    /** @type {((tossData: TossSwipeResult) => void) | null} */
+    /** @type {((tossData: Object) => void) | null} */
     this.onTossSwipe = null;
-    /** @type {((tossData: TossSwipeResult | null) => void) | null} */
+    /** @type {((tossData: Object | null) => void) | null} */
     this.onTossSwipePreview = null;
+    /** @type {((serveData: Object) => void) | null} */
+    this.onServeSwipe = null;
+    /** @type {(() => void) | null} */
+    this.onServeTap = null;
+    /** @type {((tapData: { clientX: number, clientY: number, normX: number, normY: number, timestamp: number }) => void) | null} */
+    this.onReceiveTap = null;
 
     this._createJoystickUI();
     this._createSwipeGuideUI();
     this._bindEvents();
+  }
+
+  /**
+   * 右半面／タップの受付モードを切り替え
+   * @param {'toss' | 'serve' | 'receive_tap' | 'idle'} mode
+   */
+  setGestureMode(mode) {
+    if (this.gestureMode === mode) return;
+    this.gestureMode = mode;
+    if (mode !== 'toss' && mode !== 'serve' && this.swipeState.active) {
+      this._clearSwipeVisuals();
+      this.swipeState.active = false;
+      this.rightPointerId = null;
+    }
   }
 
   _createJoystickUI() {
@@ -111,7 +138,7 @@ export class InputAdapter {
   }
 
   /**
-   * 右半面トススワイプ時の方向・高さ視覚ガイド＋2タッチ目操作プロンプトUI
+   * 右半面スワイプ（トス・サーブ共通）の方向・高さ/威力ガイド＆待機ヒント
    */
   _createSwipeGuideUI() {
     const svgNS = 'http://www.w3.org/2000/svg';
@@ -132,17 +159,17 @@ export class InputAdapter {
     this.swipeOriginCircle.setAttribute('stroke', 'rgba(255, 255, 255, 0.7)');
     this.swipeOriginCircle.setAttribute('stroke-width', '2');
 
-    // スワイプ軌跡ライン（破線ガイド＋メインライン）
+    // スワイプ軌跡ライン
     this.swipeLine = document.createElementNS(svgNS, 'line');
     this.swipeLine.setAttribute('stroke', '#38bdf8');
     this.swipeLine.setAttribute('stroke-width', '5');
     this.swipeLine.setAttribute('stroke-linecap', 'round');
 
-    // 矢印ヘッド（三角形ポリゴン）
+    // 矢印ヘッド
     this.swipeArrowHead = document.createElementNS(svgNS, 'polygon');
     this.swipeArrowHead.setAttribute('fill', '#38bdf8');
 
-    // 放物線イメージの補助弧（高さ感を直感的に伝える）
+    // 放物線補助弧
     this.swipeArcPath = document.createElementNS(svgNS, 'path');
     this.swipeArcPath.setAttribute('fill', 'none');
     this.swipeArcPath.setAttribute('stroke', 'rgba(255, 255, 255, 0.45)');
@@ -155,7 +182,7 @@ export class InputAdapter {
     this.swipeSvg.appendChild(this.swipeOriginCircle);
     this.uiLayer.appendChild(this.swipeSvg);
 
-    // スワイプ中に指の上へ表示する種別・高さ・コースバッジ
+    // スワイプ中バッジ
     this.swipeBadge = document.createElement('div');
     Object.assign(this.swipeBadge.style, {
       position: 'absolute',
@@ -185,7 +212,6 @@ export class InputAdapter {
       marginTop: '2px',
     });
 
-    // 高さゲージバー
     this.swipeGaugeTrack = document.createElement('div');
     Object.assign(this.swipeGaugeTrack.style, {
       marginTop: '5px',
@@ -209,7 +235,7 @@ export class InputAdapter {
     this.swipeBadge.appendChild(this.swipeGaugeTrack);
     this.uiLayer.appendChild(this.swipeBadge);
 
-    // 2タッチ目（トス受付中）に右半面へ出す待機ヒント
+    // 2タッチ目待機ヒント（互換用）
     this.tossPromptEl = document.createElement('div');
     Object.assign(this.tossPromptEl.style, {
       position: 'absolute',
@@ -232,6 +258,40 @@ export class InputAdapter {
     this.tossPromptEl.innerHTML =
       '▲ 右半面を上スワイプでトス<br><span style="font-size:10px;font-weight:500;color:#fde68a;">小/速=クイック ・ 大/長=ハイロブ ・ 左右=コース (PC:右ドラッグ)</span>';
     this.uiLayer.appendChild(this.tossPromptEl);
+  }
+
+  /**
+   * サーブレシーブ等の画面タップ時に視覚波紋を再生
+   */
+  spawnTapRipple(x, y, color = '#38bdf8') {
+    const ripple = document.createElement('div');
+    Object.assign(ripple.style, {
+      position: 'absolute',
+      left: `${x}px`,
+      top: `${y}px`,
+      width: '28px',
+      height: '28px',
+      marginLeft: '-14px',
+      marginTop: '-14px',
+      borderRadius: '50%',
+      border: `2.5px solid ${color}`,
+      background: 'rgba(56, 189, 248, 0.18)',
+      boxShadow: `0 0 18px ${color}`,
+      transform: 'scale(0.6)',
+      opacity: '0.95',
+      transition: 'transform 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 260ms ease-out',
+      pointerEvents: 'none',
+    });
+    this.uiLayer.appendChild(ripple);
+
+    requestAnimationFrame(() => {
+      ripple.style.transform = 'scale(3.1)';
+      ripple.style.opacity = '0';
+    });
+
+    setTimeout(() => {
+      if (ripple.parentNode) ripple.parentNode.removeChild(ripple);
+    }, 280);
   }
 
   /**
@@ -289,22 +349,52 @@ export class InputAdapter {
   }
 
   _handlePointerDown(e) {
-    const halfWidth = window.innerWidth * 0.5;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const halfWidth = w * 0.5;
     const isRightMouseDrag = e.pointerType === 'mouse' && e.button === 2;
     const isLeftMouseBtn = e.pointerType === 'mouse' && e.button === 0;
 
-    // 1. PCの右ドラッグは画面位置を問わずトススワイプへ割り当て
+    // 1. 相手サーブ飛来中の「画面タップ式サーブレシーブ」モード
+    //    左下端のスティック領域以外をタップすれば1フレームの遅延なく即発火
+    if (this.gestureMode === 'receive_tap') {
+      const inLeftStickCorner = e.clientX < w * 0.24 && e.clientY > h * 0.52;
+      if (!inLeftStickCorner && (e.pointerType !== 'mouse' || isLeftMouseBtn || isRightMouseDrag)) {
+        e.preventDefault();
+        this.spawnTapRipple(e.clientX, e.clientY, '#38bdf8');
+        if (this.onReceiveTap) {
+          this.onReceiveTap({
+            clientX: e.clientX,
+            clientY: e.clientY,
+            normX: (e.clientX / Math.max(w, 1)) * 2 - 1,
+            normY: -((e.clientY / Math.max(h, 1)) * 2 - 1),
+            timestamp: performance.now(),
+          });
+        }
+        return;
+      }
+    }
+
+    // 2. サーブモード中は画面のどこからでも上スワイプ（およびタップでトス要求）を受け付け
+    if (this.gestureMode === 'serve' && (e.pointerType !== 'mouse' || isLeftMouseBtn || isRightMouseDrag)) {
+      if (this.rightPointerId !== null) return;
+      e.preventDefault();
+      this._beginRightSwipe(e, 'serve');
+      return;
+    }
+
+    // 3. PCの右ドラッグは画面位置を問わずトススワイプへ割り当て
     if (isRightMouseDrag) {
       if (this.rightPointerId !== null) return;
       e.preventDefault();
-      this._beginRightSwipe(e);
+      this._beginRightSwipe(e, this.gestureMode === 'serve' ? 'serve' : 'toss');
       return;
     }
 
     // マウスのその他ボタン（中クリック等）は無視
     if (e.pointerType === 'mouse' && !isLeftMouseBtn) return;
 
-    // 2. 左半面：フローティング仮想ジョイスティック
+    // 4. 左半面：フローティング仮想ジョイスティック
     if (e.clientX < halfWidth) {
       if (this.leftPointerId !== null) return;
       e.preventDefault();
@@ -312,7 +402,7 @@ export class InputAdapter {
       this.leftPointerId = e.pointerId;
       const pad = this.maxRadius + 10;
       const ox = Math.min(Math.max(e.clientX, pad), halfWidth - 16);
-      const oy = Math.min(Math.max(e.clientY, pad), window.innerHeight - pad);
+      const oy = Math.min(Math.max(e.clientY, pad), h - pad);
 
       this.stickOrigin.x = ox;
       this.stickOrigin.y = oy;
@@ -325,16 +415,17 @@ export class InputAdapter {
       return;
     }
 
-    // 3. 右半面：上方向トススワイプ（左スティックの pointerId とは完全分離）
+    // 5. 右半面：上方向スワイプ（トス）
     if (this.rightPointerId === null) {
       e.preventDefault();
-      this._beginRightSwipe(e);
+      this._beginRightSwipe(e, 'toss');
     }
   }
 
-  _beginRightSwipe(e) {
+  _beginRightSwipe(e, modeAtStart) {
     this.rightPointerId = e.pointerId;
     this.swipeState.active = true;
+    this.swipeState.modeAtStart = modeAtStart;
     this.swipeState.startX = e.clientX;
     this.swipeState.startY = e.clientY;
     this.swipeState.currX = e.clientX;
@@ -394,10 +485,11 @@ export class InputAdapter {
       this.swipeState.currX = e.clientX;
       this.swipeState.currY = e.clientY;
 
-      const preview = this._evaluateCurrentSwipe();
+      const isServe = this.swipeState.modeAtStart === 'serve';
+      const preview = isServe ? this._evaluateServeSwipe() : this._evaluateTossSwipe();
       this._updateSwipeVisuals(preview);
 
-      if (this.onTossSwipePreview) {
+      if (!isServe && this.onTossSwipePreview) {
         this.onTossSwipePreview(preview);
       }
     }
@@ -417,17 +509,34 @@ export class InputAdapter {
       if (this.swipeState.active) {
         this.swipeState.currX = e.clientX;
         this.swipeState.currY = e.clientY;
-        const result = this._evaluateCurrentSwipe();
+
+        const isServe = this.swipeState.modeAtStart === 'serve';
+        const movedDist = Math.hypot(
+          this.swipeState.currX - this.swipeState.startX,
+          this.swipeState.currY - this.swipeState.startY
+        );
+
+        const result = isServe ? this._evaluateServeSwipe() : this._evaluateTossSwipe();
 
         this._clearSwipeVisuals();
         this.swipeState.active = false;
         this.rightPointerId = null;
 
-        if (this.onTossSwipePreview) {
-          this.onTossSwipePreview(null);
-        }
-        if (result && this.onTossSwipe) {
-          this.onTossSwipe(result);
+        if (isServe) {
+          if (result && this.onServeSwipe) {
+            this.onServeSwipe(result);
+          } else if (movedDist < 22 && this.onServeTap) {
+            // サーブ待機中の単タップ → トス要求
+            this.spawnTapRipple(e.clientX, e.clientY, '#fde047');
+            this.onServeTap();
+          }
+        } else {
+          if (this.onTossSwipePreview) {
+            this.onTossSwipePreview(null);
+          }
+          if (result && this.onTossSwipe) {
+            this.onTossSwipe(result);
+          }
         }
       } else {
         this.rightPointerId = null;
@@ -436,15 +545,59 @@ export class InputAdapter {
   }
 
   /**
-   * 現在の右スワイプからトス仕様を算出（SPEC 4 準拠）
+   * サーブ用・上スワイプ解析
+   * - 上スワイプの長さ＆速さ → サーブ威力 (powerRatio: 0.50〜1.00)
+   * - 横方向ベクトル → 相手コート狙いコース (aimX: -1.0〜+1.0)
+   */
+  _evaluateServeSwipe() {
+    const dx = this.swipeState.currX - this.swipeState.startX;
+    const dy = this.swipeState.currY - this.swipeState.startY;
+    const upDist = -dy;
+
+    if (upDist < this.swipeState.minUpDist) {
+      return null;
+    }
+
+    const elapsedMs = Math.max(performance.now() - this.swipeState.startTime, 35);
+    const speedPxPerMs = upDist / elapsedMs;
+
+    const minDistPx = Math.max(36, window.innerHeight * 0.08);
+    const maxDistPx = Math.max(150, window.innerHeight * 0.34);
+    const distRatio = Math.min(Math.max((upDist - minDistPx) / (maxDistPx - minDistPx), 0), 1);
+    const speedRatio = Math.min(Math.max((speedPxPerMs - 0.25) / 1.35, 0), 1);
+
+    // 距離60% + 勢い40% でサーブ威力を決定
+    const powerRatio = Math.min(Math.max(0.5 + (distRatio * 0.6 + speedRatio * 0.4) * 0.5, 0.5), 1.0);
+
+    const maxHorizPx = Math.min(Math.max(window.innerWidth * 0.18, 100), 185);
+    const aimX = Math.min(Math.max(dx / maxHorizPx, -1), 1);
+
+    const courseLabel = aimX < -0.28 ? 'LEFT' : aimX > 0.28 ? 'RIGHT' : 'CENTER';
+    const powerLabel =
+      powerRatio >= 0.86 ? 'MAX HORSE SERVE' : powerRatio >= 0.68 ? 'DRIVE SERVE' : 'CONTROL SERVE';
+
+    return {
+      kind: 'serve',
+      aimX,
+      powerRatio,
+      courseLabel,
+      typeLabel: powerLabel,
+      heightRatio: (powerRatio - 0.5) / 0.5,
+      upDist,
+      speedPxPerMs,
+    };
+  }
+
+  /**
+   * 2タッチ目トス用・上スワイプ解析
    * - 小・速 ＝ 低いクイックトス（滞空 0.75s, 最高点目安 ~2.3m）
    * - 大・長 ＝ 高いロブトス（滞空 1.55s, 最高点目安 ~4.2m）
    * - 横ベクトル ＝ ネット際の左・中央・右（X = -2.2m 〜 +2.2m）
    */
-  _evaluateCurrentSwipe() {
+  _evaluateTossSwipe() {
     const dx = this.swipeState.currX - this.swipeState.startX;
     const dy = this.swipeState.currY - this.swipeState.startY;
-    const upDist = -dy; // 上方向が正
+    const upDist = -dy;
 
     if (upDist < this.swipeState.minUpDist) {
       return null;
@@ -453,26 +606,20 @@ export class InputAdapter {
     const elapsedMs = Math.max(performance.now() - this.swipeState.startTime, 40);
     const speedPxPerMs = upDist / elapsedMs;
 
-    // 距離（画面高さ基準でモバイル/PC間の操作感を均一化）
     const minDistPx = Math.max(38, window.innerHeight * 0.08);
     const maxDistPx = Math.max(155, window.innerHeight * 0.36);
     const distRatio = Math.min(Math.max((upDist - minDistPx) / (maxDistPx - minDistPx), 0), 1);
 
-    // 速度：速いフリックほど低く(0)、じっくり引き上げるほど高く(1)
     const slowRatio = Math.min(Math.max(1 - (speedPxPerMs - 0.28) / 1.15, 0), 1);
-
-    // 距離74% + 速度26% を合成し、両端（クイック0.75s / ロブ1.55s）へ自然に到達させる
     const rawRatio = distRatio * 0.74 + slowRatio * 0.26;
     const heightRatio = Math.min(Math.max((rawRatio - 0.06) / 0.86, 0), 1);
 
     const flightTime = TOSS.QUICK_TIME + (TOSS.LOB_TIME - TOSS.QUICK_TIME) * heightRatio;
     const peakY = TOSS.QUICK_PEAK_Y + (TOSS.LOB_PEAK_Y - TOSS.QUICK_PEAK_Y) * heightRatio;
 
-    // 横ベクトル -> X = -2.2 .. +2.2m
     const maxHorizPx = Math.min(Math.max(window.innerWidth * 0.16, 95), 165);
     const normX = Math.min(Math.max(dx / maxHorizPx, -1), 1);
     const targetX = normX * TOSS.TARGET_X_MAX;
-    // クイックほどややネット近く(0.76m)、ハイロブは助走を取りやすい(0.96m)
     const targetZ = 0.76 + heightRatio * 0.2;
 
     const typeLabel =
@@ -480,6 +627,7 @@ export class InputAdapter {
     const courseLabel = targetX < -0.65 ? 'LEFT' : targetX > 0.65 ? 'RIGHT' : 'CENTER';
 
     return {
+      kind: 'toss',
       flightTime,
       peakY,
       heightRatio,
@@ -514,10 +662,13 @@ export class InputAdapter {
       return;
     }
 
-    // 高さに応じた直感的なガイドカラー（クイック=シアン / ミドル=アンバー / ハイロブ=オレンジゴールド）
+    const isServe = preview?.kind === 'serve';
     let strokeColor = '#94a3b8';
     if (preview) {
-      if (preview.heightRatio < 0.33) {
+      if (isServe) {
+        strokeColor =
+          preview.powerRatio >= 0.86 ? '#f43f5e' : preview.powerRatio >= 0.68 ? '#fde047' : '#38bdf8';
+      } else if (preview.heightRatio < 0.33) {
         strokeColor = '#22d3ee';
       } else if (preview.heightRatio > 0.67) {
         strokeColor = '#fb923c';
@@ -534,7 +685,6 @@ export class InputAdapter {
     this.swipeLine.setAttribute('y2', `${cy}`);
     this.swipeLine.setAttribute('stroke', strokeColor);
 
-    // 矢印ヘッドポリゴン算出
     const angle = Math.atan2(dy, dx);
     const headLen = 16;
     const headW = 9;
@@ -552,28 +702,32 @@ export class InputAdapter {
     this.swipeArrowHead.setAttribute('fill', strokeColor);
 
     if (preview) {
-      // トス弧のプレビュー（高さに連動して上へ膨らむベジェ曲線）
       const ctrlX = (sx + cx) * 0.5;
-      const arcLift = 26 + preview.heightRatio * 88;
+      const arcLift = isServe ? 18 + preview.heightRatio * 42 : 26 + preview.heightRatio * 88;
       const ctrlY = Math.min(sy, cy) - arcLift;
       this.swipeArcPath.style.display = 'block';
       this.swipeArcPath.setAttribute('d', `M ${sx} ${sy} Q ${ctrlX} ${ctrlY} ${cx} ${cy}`);
       this.swipeArcPath.setAttribute('stroke', strokeColor);
 
-      // バッジ位置（画面上端・右端からはみ出さないようにクランプ）
       const badgeX = Math.min(Math.max(cx, 92), window.innerWidth - 92);
       const badgeY = Math.max(cy - 22, 68);
       this.swipeBadge.style.display = 'block';
       this.swipeBadge.style.left = `${badgeX}px`;
       this.swipeBadge.style.top = `${badgeY}px`;
       this.swipeBadge.style.borderColor = strokeColor;
-
-      const xSign = preview.targetX >= 0 ? '+' : '';
-      this.swipeBadgeLabel.textContent = `${preview.typeLabel}  (${preview.flightTime.toFixed(2)}s)`;
       this.swipeBadgeLabel.style.color = strokeColor;
-      this.swipeBadgeSub.textContent = `コース: ${preview.courseLabel} (${xSign}${preview.targetX.toFixed(1)}m) / 最高約${preview.peakY.toFixed(1)}m`;
 
-      this.swipeGaugeFill.style.width = `${Math.round(14 + preview.heightRatio * 86)}%`;
+      if (isServe) {
+        const pwrPct = Math.round(preview.powerRatio * 100);
+        this.swipeBadgeLabel.textContent = `${preview.typeLabel}  (${pwrPct}%)`;
+        this.swipeBadgeSub.textContent = `コース: ${preview.courseLabel} / 上に離してキック！`;
+        this.swipeGaugeFill.style.width = `${pwrPct}%`;
+      } else {
+        const xSign = preview.targetX >= 0 ? '+' : '';
+        this.swipeBadgeLabel.textContent = `${preview.typeLabel}  (${preview.flightTime.toFixed(2)}s)`;
+        this.swipeBadgeSub.textContent = `コース: ${preview.courseLabel} (${xSign}${preview.targetX.toFixed(1)}m) / 最高約${preview.peakY.toFixed(1)}m`;
+        this.swipeGaugeFill.style.width = `${Math.round(14 + preview.heightRatio * 86)}%`;
+      }
       this.swipeGaugeFill.style.background = strokeColor;
     } else {
       this.swipeArcPath.style.display = 'none';

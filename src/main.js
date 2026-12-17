@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ANIM_STATES, CAMERA, COURT, PHYSICS } from './config.js';
+import { ANIM_STATES, CAMERA, COURT, PHYSICS, QTE } from './config.js';
 import { SceneManager } from './render/SceneManager.js';
 import { CourtBuilder } from './render/CourtBuilder.js';
 import { TpsCamera } from './render/TpsCamera.js';
@@ -76,6 +76,7 @@ courtBuilder.build();
 
 const inputAdapter = new InputAdapter(container);
 inputAdapter.setTossPromptVisible(false);
+inputAdapter.setGestureMode('idle');
 
 const tpsCamera = new TpsCamera(sceneManager.camera);
 const ballRenderer = new BallRenderer(sceneManager.scene, sceneManager.renderer);
@@ -127,18 +128,12 @@ Object.values(opponentTeam).forEach((athlete) => sceneManager.scene.add(athlete.
 // 4. 演出・リーチ定数およびローカル視覚・進行状態
 const REACH = Object.freeze({
   RECEIVE: 1.95,
+  SERVE_RECEIVE_TAP: 2.85,
   TOSS: 1.95,
-  ATTACK: 2.45,
+  ATTACK: 2.55,
 });
 
 const ATTACK_VFX = Object.freeze({
-  tap: {
-    animState: ANIM_STATES.TAP,
-    duration: 0.52 * ANIM_DURATION_SCALE,
-    vfx: { intensity: 0.58, color: 0x6ee7b7, secondaryColor: 0x10b981 },
-    hitstop: 0.025,
-    shake: { intensity: 0.055, duration: 0.11 },
-  },
   scissors: {
     animState: ANIM_STATES.SCISSORS,
     duration: 1.04 * ANIM_DURATION_SCALE,
@@ -163,12 +158,22 @@ const localState = {
 
   pendingPlayerToss: null,
   manualReceiveBoost: 0,
+  queuedServeReceive: null, // { timer, role, timingQuality, timingGrade }
 
   // 得点着弾後の視覚バウンド演出
   bounceActive: false,
   bouncePos: new THREE.Vector3(),
   bounceVel: new THREE.Vector3(),
 };
+
+function getFlxWindowScale(stats) {
+  const base = QTE?.FLX_BASE_STAT ?? 65;
+  const minScale = QTE?.MIN_WINDOW_SCALE ?? 0.72;
+  const maxScale = QTE?.MAX_WINDOW_SCALE ?? 1.42;
+  const flx = Math.max(30, Math.min(99, stats?.FLX ?? stats?.TEC ?? base));
+  const scale = 1.0 + ((flx - base) / 34) * 0.36;
+  return Math.max(minScale, Math.min(maxScale, scale));
+}
 
 // 5. 両チーム6人の現在位置＆ジャンプ状態スナップショットを生成（MatchEngine & CpuBrain へ供給）
 function buildActorsSnapshot() {
@@ -250,6 +255,7 @@ function startTourMatch({ stage, lineupCharacters }) {
   localState.bounceActive = false;
   localState.pendingPlayerToss = null;
   localState.manualReceiveBoost = 0;
+  localState.queuedServeReceive = null;
   localState.lastScoringAttackType = null;
 
   hud.hideMatchResult();
@@ -267,9 +273,10 @@ function startTourMatch({ stage, lineupCharacters }) {
   );
 }
 
-// 6. 横画面アクション＆試合HUD初期化
+// 6. 横画面アクション＆試合HUD初期化（横3連アタック：[シザース][ジャンプ][ローリング]）
 const hud = new LandscapeHUD({
   onServeAction: () => handlePlayerServeButton(),
+  onJump: () => handlePlayerJumpButton(),
   onAttack: (attackType) => handlePlayerAttackButton(attackType),
   onReceive: () => handlePlayerReceiveButton(),
   onBlock: () => handlePlayerBlockButton(),
@@ -313,6 +320,63 @@ window.setCpuProfile = (presetOrObj) => {
   hud.showCallout('CPU AI', `PROFILE: ${cpuBrain.profile.name}`, '#facc15', 1100);
 };
 
+/* ==========================================================================
+ * 入力イベント接続（上スワイプサーブ・画面タップレシーブ・トススワイプ・2段階アタック）
+ * ========================================================================== */
+
+/**
+ * サーブ待機中の画面タップ → トス要求
+ */
+inputAdapter.onServeTap = () => {
+  if (localState.appMode !== 'match') return;
+  const snap = matchEngine.getSnapshot();
+  if (snap.servingTeam !== 'player') return;
+  if (snap.state === MATCH_STATES.SERVE_WAIT) {
+    matchEngine.dispatchAction(
+      { type: 'REQUEST_SERVE_TOSS', team: 'player' },
+      buildActorsSnapshot()
+    );
+  }
+};
+
+/**
+ * サーブ用・上スワイプ → 方向＆威力付きでホースサーブ発射
+ */
+inputAdapter.onServeSwipe = (serveData) => {
+  if (localState.appMode !== 'match') return;
+  const snap = matchEngine.getSnapshot();
+  if (snap.servingTeam !== 'player') return;
+
+  if (snap.state === MATCH_STATES.SERVE_WAIT) {
+    // 待機中の上スワイプはそのままトス要求へ繋ぐ
+    matchEngine.dispatchAction(
+      { type: 'REQUEST_SERVE_TOSS', team: 'player' },
+      buildActorsSnapshot()
+    );
+    return;
+  }
+
+  if (snap.state === MATCH_STATES.SERVE_TOSS) {
+    matchEngine.dispatchAction(
+      {
+        type: 'SERVE_KICK',
+        team: 'player',
+        aimX: serveData.aimX,
+        powerRatio: serveData.powerRatio,
+        fromSwipe: true,
+      },
+      buildActorsSnapshot()
+    );
+  }
+};
+
+/**
+ * 相手サーブ飛来中の画面タップ式レシーブ
+ */
+inputAdapter.onReceiveTap = () => {
+  handlePlayerServeReceiveTap();
+};
+
 /**
  * 2タッチ目スワイプトス入力 → dispatchAction 経由で MatchEngine へ送信
  */
@@ -353,14 +417,131 @@ function handlePlayerServeButton() {
       buildActorsSnapshot()
     );
   } else if (snap.state === MATCH_STATES.SERVE_TOSS) {
+    // PC/ボタン補助用フォールバック
     const moveVec = inputAdapter.getMoveVector();
     matchEngine.dispatchAction(
-      { type: 'SERVE_KICK', team: 'player', aimX: moveVec.x },
+      { type: 'SERVE_KICK', team: 'player', aimX: moveVec.x, powerRatio: 0.84, fromSwipe: false },
       buildActorsSnapshot()
     );
   }
 }
 
+/**
+ * 画面タップ式サーブレシーブの判定（FLX で許容ウィンドウを補正）
+ */
+function handlePlayerServeReceiveTap() {
+  if (localState.appMode !== 'match') return;
+  const snap = matchEngine.getSnapshot();
+  if (
+    snap.state !== MATCH_STATES.RALLY ||
+    snap.rallyTouchTeam !== 'player' ||
+    snap.touchCount !== 0 ||
+    !snap.isServeBallInFlight ||
+    !snap.ball ||
+    !snap.trajectory
+  ) {
+    return;
+  }
+
+  // 最も着弾点に近い選手をレシーバー候補に選定
+  const target = snap.trajectory.target;
+  const candidates = ['tekong', 'feeder', 'killer'].map((r) => playerTeam.getAthlete(r));
+  let receiver = playerTeam.getActiveAthlete();
+  let bestDist = Infinity;
+  for (const c of candidates) {
+    const d = Math.hypot(c.position.x - target.x, c.position.z - target.z);
+    if (d < bestDist) {
+      bestDist = d;
+      receiver = c;
+    }
+  }
+
+  const flxScale = getFlxWindowScale(receiver.stats);
+  const rem = snap.ball.remainingTime;
+  const reachLimit = REACH.SERVE_RECEIVE_TAP + receiver.getReceiveReachBonus();
+
+  // 到達不能なほど離れている場合は飛びつきモーションのみ
+  if (bestDist > reachLimit + 0.9) {
+    receiver.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
+    soundFX.playWhoosh(0.42);
+    hud.showCallout('TOO FAR!', 'コースに届かず！', '#f87171', 750);
+    return;
+  }
+
+  const immediateWindow = 0.44 * flxScale;
+  const queueWindow = 0.72 * flxScale;
+
+  if (rem <= immediateWindow && snap.ball.z > -0.4) {
+    const diff = Math.abs(rem - 0.16);
+    let timingGrade = 'NORMAL';
+    let timingQuality = 0.68;
+    if (diff <= 0.11 * flxScale) {
+      timingGrade = 'PERFECT';
+      timingQuality = 1.0;
+    } else if (diff <= 0.24 * flxScale) {
+      timingGrade = 'GOOD';
+      timingQuality = 0.86;
+    }
+
+    localState.queuedServeReceive = null;
+    matchEngine.dispatchAction(
+      {
+        type: 'RECEIVE',
+        team: 'player',
+        role: receiver.role,
+        timingQuality,
+        timingGrade,
+      },
+      buildActorsSnapshot()
+    );
+    return;
+  }
+
+  if (rem <= queueWindow) {
+    // わずかに早いタップは着弾直前の下降圏へ先行予約
+    localState.queuedServeReceive = {
+      timer: 0.42,
+      role: receiver.role,
+      timingQuality: 0.74,
+      timingGrade: 'GOOD',
+    };
+    receiver.triggerAction(ANIM_STATES.RECEIVE, 0.52 * ANIM_DURATION_SCALE, 0, 0);
+    soundFX.playWhoosh(0.45);
+    return;
+  }
+
+  // 早すぎるタップは空振り
+  receiver.triggerAction(ANIM_STATES.RECEIVE, 0.48 * ANIM_DURATION_SCALE, 0, 0);
+  soundFX.playWhoosh(0.35);
+  hud.showCallout('EARLY!', '引きつけてタップ！', '#fbbf24', 650);
+}
+
+/**
+ * 3タッチ目・第1段階：アタック用ジャンプ開始
+ */
+function handlePlayerJumpButton() {
+  if (localState.appMode !== 'match') return;
+  const snap = matchEngine.getSnapshot();
+  if (
+    snap.state !== MATCH_STATES.RALLY ||
+    snap.rallyTouchTeam !== 'player' ||
+    snap.touchCount !== 2 ||
+    snap.pendingAttack ||
+    snap.pendingJump ||
+    !snap.ball
+  ) {
+    return;
+  }
+
+  matchEngine.dispatchAction(
+    { type: 'ATTACK_JUMP', team: 'player', role: 'killer' },
+    buildActorsSnapshot()
+  );
+}
+
+/**
+ * 3タッチ目・第2段階：ジャンプ滞空中のシザース / ローリング発動
+ */
 function handlePlayerAttackButton(attackType) {
   if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
@@ -371,6 +552,12 @@ function handlePlayerAttackButton(attackType) {
     snap.pendingAttack ||
     !snap.ball
   ) {
+    return;
+  }
+
+  // ジャンプ中でなければ発動不可（2段階アタック仕様）
+  if (!snap.pendingJump || snap.pendingJump.team !== 'player') {
+    hud.showCallout('JUMP FIRST!', 'まず中央の「ジャンプ」で跳躍！', '#34d399', 750);
     return;
   }
 
@@ -390,6 +577,7 @@ function handlePlayerAttackButton(attackType) {
       role: 'killer',
       attackType,
       aimX: moveVec.x,
+      requireJump: true,
     },
     buildActorsSnapshot()
   );
@@ -399,6 +587,13 @@ function handlePlayerReceiveButton() {
   if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
   if (snap.state !== MATCH_STATES.RALLY) return;
+
+  // 相手サーブ飛来中は画面タップ式サーブレシーブ処理へ委譲（PCキー対応）
+  if (snap.rallyTouchTeam === 'player' && snap.touchCount === 0 && snap.isServeBallInFlight) {
+    handlePlayerServeReceiveTap();
+    return;
+  }
+
   const active = playerTeam.getActiveAthlete();
   active.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
   soundFX.playWhoosh(0.45);
@@ -456,6 +651,7 @@ function handleMatchEvent(ev) {
       localState.bounceActive = false;
       localState.pendingPlayerToss = null;
       localState.manualReceiveBoost = 0;
+      localState.queuedServeReceive = null;
       localState.lastScoringAttackType = null;
 
       // 両チーム6人を正規サーブフォーメーションへ配置
@@ -475,17 +671,18 @@ function handleMatchEvent(ev) {
       ballRenderer.hideLandingRing();
 
       const isPlayerServing = ev.servingTeam === 'player';
+      inputAdapter.setGestureMode(isPlayerServing ? 'serve' : 'idle');
       hud.updateScoreboard(ev.snapshot);
-      hud.setMode(isPlayerServing ? 'serve' : 'defense');
+      hud.setMode('serve');
       hud.updateServeState({ phase: 'wait', isPlayerServing });
       hud.setStatus(isPlayerServing ? 'YOUR SERVE' : 'CPU SERVE', 'tekong');
       break;
     }
 
     case 'SERVE_TOSS_LAUNCHED': {
-  const throwerRole = ev.throwerRole || 'killer';
-  const thrower =
-  ev.team === 'player' ? playerTeam.getAthlete(throwerRole) : opponentTeam[throwerRole];
+      const throwerRole = ev.throwerRole || 'killer';
+      const thrower =
+        ev.team === 'player' ? playerTeam.getAthlete(throwerRole) : opponentTeam[throwerRole];
       if (thrower) {
         thrower.triggerAction(ANIM_STATES.TOSS, 0.56 * ANIM_DURATION_SCALE, 0, 0);
       }
@@ -497,9 +694,10 @@ function handleMatchEvent(ev) {
       ballRenderer.showLandingRingParts();
 
       if (ev.team === 'player') {
+        inputAdapter.setGestureMode('serve');
         hud.setMode('serve');
         hud.updateServeState({ phase: 'toss', isPlayerServing: true });
-        hud.setStatus('KICK TIMING!', 'tekong');
+        hud.setStatus('SWIPE UP TO SERVE!', 'tekong');
       }
       break;
     }
@@ -516,6 +714,7 @@ function handleMatchEvent(ev) {
 
     case 'SERVE_KICKED': {
       localState.lastScoringAttackType = 'serve';
+      localState.queuedServeReceive = null;
       if (isLiveMatch) {
         soundFX.playBallHit('serve', 1.0);
       }
@@ -526,30 +725,37 @@ function handleMatchEvent(ev) {
         ev.trajectory.velocity.vz
       ).normalize();
       sceneManager.spawnImpactEffect(ev.origin, {
-        intensity: 0.98,
+        intensity: ev.timingGrade === 'PERFECT' ? 1.25 : 0.98,
         color: 0xfde047,
         secondaryColor: 0xf97316,
         direction: dir,
       });
-      sceneManager.triggerCameraShake(0.09, 0.14);
+      sceneManager.triggerCameraShake(ev.timingGrade === 'PERFECT' ? 0.13 : 0.09, 0.15);
 
       ballRenderer.clearTrail();
       ballRenderer.showLandingRingParts();
       hud.updateScoreboard(ev.snapshot);
 
       if (ev.team === 'opponent') {
+        // 相手サーブ飛来 → 画面タップ式サーブレシーブモードへ切替
         const assigned = playerTeam.autoSelectForTouch(0, ev.trajectory.target);
-        hud.setMode('defense');
-        hud.setStatus('1st RECEIVE', assigned.role);
+        inputAdapter.setGestureMode('receive_tap');
+        hud.setMode('receive_tap');
+        hud.setStatus('TAP RECEIVE!', assigned.role);
       } else {
+        inputAdapter.setGestureMode('idle');
         hud.setMode('defense');
         hud.setStatus('DEFENSE', playerTeam.activeRole);
+        if (ev.timingGrade === 'PERFECT') {
+          hud.showCallout('PERFECT SERVE!', '剛速ホースサーブ炸裂！', '#fde047', 950);
+        }
       }
       break;
     }
 
     case 'BALL_RECEIVED': {
       localState.lastScoringAttackType = null;
+      localState.queuedServeReceive = null;
       const receiver =
         ev.team === 'player' ? playerTeam.getAthlete(ev.role) : opponentTeam[ev.role];
       if (receiver) {
@@ -560,7 +766,7 @@ function handleMatchEvent(ev) {
       }
 
       sceneManager.spawnImpactEffect(ev.origin, {
-        intensity: 0.45,
+        intensity: ev.timingGrade === 'PERFECT' ? 0.68 : 0.45,
         color: 0xbae6fd,
         secondaryColor: 0x38bdf8,
       });
@@ -572,8 +778,20 @@ function handleMatchEvent(ev) {
       if (ev.team === 'player') {
         localState.pendingPlayerToss = null;
         playerTeam.autoSelectForTouch(1, ev.trajectory.target);
+        inputAdapter.setGestureMode('toss');
         hud.setMode('toss');
         hud.setStatus('2nd SWIPE TOSS', 'feeder');
+
+        if (ev.wasServeReceive) {
+          const gradeTitle =
+            ev.timingGrade === 'PERFECT'
+              ? 'PERFECT RECEIVE!'
+              : ev.timingGrade === 'GOOD'
+                ? 'GOOD RECEIVE!'
+                : 'NICE DIG!';
+          const gradeColor = ev.timingGrade === 'PERFECT' ? '#fde047' : '#38bdf8';
+          hud.showCallout(gradeTitle, 'トサーへ安定返球！', gradeColor, 800);
+        }
       }
       break;
     }
@@ -605,11 +823,41 @@ function handleMatchEvent(ev) {
           tossTargetZ: ev.attackSpot.z,
           ballY: ev.trajectory.apex.y,
         });
+        inputAdapter.setGestureMode('idle');
         hud.setMode('attack');
-        hud.setStatus('3rd ATTACK', 'killer');
+        hud.setStatus('3rd JUMP → ATTACK', 'killer');
       } else {
+        inputAdapter.setGestureMode('idle');
         hud.setMode('defense');
         hud.setStatus('BLOCK / DIG', playerTeam.activeRole);
+      }
+      break;
+    }
+
+    case 'ATTACK_JUMPED': {
+      const killer =
+        ev.team === 'player' ? playerTeam.getAthlete(ev.role) : opponentTeam[ev.role];
+      if (killer) {
+        killer.yaw = ev.team === 'player' ? Math.PI : 0;
+        killer.triggerAction(
+          ANIM_STATES.JUMP || ANIM_STATES.BLOCK,
+          ev.duration * ANIM_DURATION_SCALE,
+          0,
+          0
+        );
+      }
+      if (isLiveMatch) {
+        soundFX.playJump(0.92);
+      }
+      if (ev.team === 'player') {
+        hud.setStatus('AIRBORNE! 技を選択', 'killer');
+      }
+      break;
+    }
+
+    case 'ATTACK_JUMP_ENDED': {
+      if (ev.team === 'player') {
+        hud.setStatus('3rd JUMP → ATTACK', 'killer');
       }
       break;
     }
@@ -626,10 +874,8 @@ function handleMatchEvent(ev) {
       if (isLiveMatch) {
         if (ev.attackType === 'rolling') {
           soundFX.playRollingWindup();
-        } else if (ev.attackType === 'scissors') {
-          soundFX.playWhoosh(0.88);
         } else {
-          soundFX.playWhoosh(0.45);
+          soundFX.playWhoosh(0.88);
         }
       }
       break;
@@ -647,15 +893,14 @@ function handleMatchEvent(ev) {
       if (isLiveMatch) {
         if (ev.attackType === 'rolling') {
           soundFX.playRollingImpact();
-        } else if (ev.attackType === 'scissors') {
-          soundFX.playBallHit('scissors', 1.05);
         } else {
-          soundFX.playBallHit('tap', 0.8);
+          soundFX.playBallHit('scissors', 1.05);
         }
       }
 
       sceneManager.spawnImpactEffect(ev.origin, {
         ...spec.vfx,
+        intensity: ev.timingGrade === 'PERFECT' ? spec.vfx.intensity * 1.18 : spec.vfx.intensity,
         direction: dir,
       });
       sceneManager.triggerHitstop(spec.hitstop);
@@ -666,11 +911,21 @@ function handleMatchEvent(ev) {
       hud.updateScoreboard(ev.snapshot);
 
       if (ev.team === 'player') {
+        inputAdapter.setGestureMode('idle');
         hud.setMode('defense');
         hud.setStatus(`ATTACK: ${ev.attackType.toUpperCase()}`, 'killer');
+        if (ev.timingGrade === 'PERFECT') {
+          hud.showCallout(
+            `PERFECT ${ev.attackType.toUpperCase()}!`,
+            '最高打点でジャストミート！',
+            ev.attackType === 'rolling' ? '#fde047' : '#38bdf8',
+            850
+          );
+        }
       } else {
         const assigned = playerTeam.autoSelectForTouch(0, ev.trajectory.target);
         tpsCamera.setMode('follow');
+        inputAdapter.setGestureMode('idle');
         hud.setMode('defense');
         hud.setStatus('DEFEND SPIKE!', assigned.role);
       }
@@ -747,6 +1002,7 @@ function handleMatchEvent(ev) {
         sceneManager.triggerHitstop(CAMERA.HITSTOP_DURATION);
         sceneManager.triggerCameraShake(0.25, 0.24);
         tpsCamera.setMode('follow');
+        inputAdapter.setGestureMode('idle');
         hud.setMode('defense');
         hud.showCallout(
           'STUFF BLOCK!',
@@ -783,6 +1039,7 @@ function handleMatchEvent(ev) {
       ) {
         localState.pendingPlayerToss = null;
         playerTeam.autoSelectForTouch(1, ev.trajectory.target);
+        inputAdapter.setGestureMode('toss');
         hud.setMode('toss');
         hud.setStatus('BLOCK 1st → 2nd TOSS', 'feeder');
       }
@@ -790,6 +1047,8 @@ function handleMatchEvent(ev) {
     }
 
     case 'POINT_SCORED': {
+      localState.queuedServeReceive = null;
+      inputAdapter.setGestureMode('idle');
       hud.updateScoreboard(ev.snapshot);
       hud.setMode('idle');
       tpsCamera.setMode('follow');
@@ -831,6 +1090,7 @@ function handleMatchEvent(ev) {
     }
 
     case 'MATCH_ENDED': {
+      inputAdapter.setGestureMode('idle');
       hud.updateScoreboard(ev.snapshot);
       hud.setMode('idle');
       hud.hideMatchResult();
@@ -912,7 +1172,7 @@ function updateVisualBounce(dt) {
 }
 
 /* ==========================================================================
- * 自陣プレイヤーの自動接触判定（レシーブ・トス確定・HUD更新）
+ * 自陣プレイヤーの接触判定・先行入力消化・HUD更新
  * ========================================================================== */
 
 function updatePlayerGameplay(dt, snap, actorsSnapshot) {
@@ -932,8 +1192,35 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
 
   const sample = snap.ball;
 
-  // 1. 相手陣から自陣へ向かう球（1タッチ目レシーブ or ネット際ブロック）
+  // 1. 相手陣から自陣へ向かう球（サーブ飛来＝タップ式 / ラリー中＝通常守備）
   if (snap.rallyTouchTeam === 'player' && snap.touchCount === 0) {
+    if (snap.isServeBallInFlight) {
+      // 画面タップ式サーブレシーブ：先行予約があれば下降圏に入った瞬間に消化
+      if (localState.queuedServeReceive) {
+        localState.queuedServeReceive.timer -= dt;
+        if (sample.remainingTime <= 0.28 && sample.z > 0.1) {
+          const q = localState.queuedServeReceive;
+          localState.queuedServeReceive = null;
+          matchEngine.dispatchAction(
+            {
+              type: 'RECEIVE',
+              team: 'player',
+              role: q.role,
+              timingQuality: q.timingQuality,
+              timingGrade: q.timingGrade,
+            },
+            actorsSnapshot
+          );
+          return;
+        }
+        if (localState.queuedServeReceive.timer <= 0) {
+          localState.queuedServeReceive = null;
+        }
+      }
+      // サーブは自動レシーブしない（タップ必須）
+      return;
+    }
+
     const active = playerTeam.getActiveAthlete();
     hud.updateDefenseState(Math.abs(active.position.z) < PHYSICS.BLOCK_ZONE_Z, active.role);
 
@@ -952,8 +1239,8 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
           candidate.position.x - snap.trajectory.target.x,
           candidate.position.z - snap.trajectory.target.z
         );
-        const tecBonus = candidate.getReceiveReachBonus();
-        const effReach = (candidate === active ? reach : REACH.RECEIVE * 0.78) + tecBonus;
+        const reachBonus = candidate.getReceiveReachBonus();
+        const effReach = (candidate === active ? reach : REACH.RECEIVE * 0.78) + reachBonus;
         if (distBall <= effReach || distTarget <= effReach) {
           localState.manualReceiveBoost = 0;
           matchEngine.dispatchAction(
@@ -990,7 +1277,7 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
     return;
   }
 
-  // 3. 自陣3タッチ目（トス滞空中：TAP/SCISSORS/ROLLING HUD更新＆予備動作ホーミング）
+  // 3. 自陣3タッチ目（トス滞空中：横3連 [シザース][ジャンプ][ローリング] HUD更新＆空中ホーミング）
   if (snap.rallyTouchTeam === 'player' && snap.touchCount === 2) {
     tpsCamera.updateAttackBallHint(sample);
 
@@ -1001,10 +1288,23 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
       : distBall;
     const inReach = Math.min(distBall, distSpot) <= REACH.ATTACK;
 
-    hud.updateAttackState(sample.y, inReach && !snap.pendingAttack);
+    const isAirborne = Boolean(snap.pendingJump && snap.pendingJump.team === 'player');
+    const jumpProgress = isAirborne
+      ? snap.pendingJump.elapsed / Math.max(snap.pendingJump.duration, 0.01)
+      : 0;
 
-    if (snap.pendingAttack && snap.pendingAttack.team === 'player') {
-      const homing = 1 - Math.exp(-10 * dt);
+    hud.updateAttackState(sample.y, inReach && !snap.pendingAttack, {
+      isAirborne,
+      jumpProgress,
+      attackerStats: killer.stats,
+    });
+
+    if (
+      (snap.pendingAttack && snap.pendingAttack.team === 'player') ||
+      isAirborne
+    ) {
+      const homingRate = snap.pendingAttack ? 10 : 5.5;
+      const homing = 1 - Math.exp(-homingRate * dt);
       killer.position.x = THREE.MathUtils.lerp(killer.position.x, sample.x, homing);
       killer.position.z = THREE.MathUtils.lerp(
         killer.position.z,
@@ -1029,7 +1329,6 @@ function updateMenuBackground(dt) {
     3.45,
     Math.cos(angle) * r + 1.6
   );
-  // 画面左のタイトルメニューを避け、3D選手群を右側へ美しくフレーミング
   sceneManager.camera.lookAt(-1.6, 1.35, 1.4);
 
   const zeroMove = { x: 0, z: 0, magnitude: 0 };
@@ -1066,6 +1365,7 @@ async function initGameDataAndMenus() {
     onLineupChanged: (lineupCharacters) => applyPlayerLineupToCourt(lineupCharacters),
     onReturnToMenu: () => {
       localState.appMode = 'menu';
+      inputAdapter.setGestureMode('idle');
       hud.setMode('idle');
       hud.hideMatchResult();
       ballRenderer.clearTrail();
@@ -1150,7 +1450,10 @@ function animate() {
     const isServeLocked =
       (snap.state === MATCH_STATES.SERVE_WAIT || snap.state === MATCH_STATES.SERVE_TOSS) &&
       snap.servingTeam === 'player';
-    const isAttackLocked = Boolean(snap.pendingAttack && snap.pendingAttack.team === 'player');
+    const isAttackLocked = Boolean(
+      (snap.pendingAttack && snap.pendingAttack.team === 'player') ||
+        (snap.pendingJump && snap.pendingJump.team === 'player')
+    );
     const moveVec =
       isServeLocked || isAttackLocked
         ? { x: 0, z: 0, magnitude: 0 }

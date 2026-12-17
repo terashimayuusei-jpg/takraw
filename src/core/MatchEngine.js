@@ -1,4 +1,4 @@
-import { COURT, NET, PHYSICS } from '../config.js';
+import { COURT, NET, PHYSICS, QTE } from '../config.js';
 import {
   computeInitialVelocity,
   createAttackTrajectory,
@@ -10,9 +10,6 @@ import {
   sampleTrajectory,
 } from './Trajectory.js';
 
-/**
- * 試合進行ステートマシンの全状態
- */
 export const MATCH_STATES = Object.freeze({
   SERVE_WAIT: 'SERVE_WAIT',
   SERVE_TOSS: 'SERVE_TOSS',
@@ -22,9 +19,6 @@ export const MATCH_STATES = Object.freeze({
   MATCH_END: 'MATCH_END',
 });
 
-/**
- * 試合ルール定数（15点先取・デュース最大17点・2セット先取・点数無関係1回サーブ交代・3タッチ制）
- */
 export const MATCH_RULES = Object.freeze({
   POINTS_TO_WIN_SET: 15,
   DEUCE_START: 14,
@@ -38,13 +32,9 @@ export const MATCH_RULES = Object.freeze({
   SERVE_TOSS_FLIGHT_TIME: 1.24,
 });
 
-/**
- * 得点理由ごとの大型カットイン定義
- */
 const REASON_PRESENTATION = Object.freeze({
   ROLLING_SPIKE: { title: 'ROLLING SPIKE!', color: '#fde047' },
   SCISSORS_SPIKE: { title: 'SCISSORS SPIKE!', color: '#38bdf8' },
-  TAP_SHOT: { title: 'TAP SHOT!', color: '#34d399' },
   BLAST_THROUGH: { title: 'BLAST THROUGH!', color: '#fb7185' },
   SHUTOUT_BLOCK: { title: 'SHUTOUT BLOCK!', color: '#f97316' },
   SERVICE_ACE: { title: 'SERVICE ACE!', color: '#facc15' },
@@ -55,33 +45,21 @@ const REASON_PRESENTATION = Object.freeze({
   POINT: { title: 'POINT!', color: '#38bdf8' },
 });
 
-/**
- * 4ステータス（POW / JMP / SPD / FLX）を既存 Trajectory.js 向けの互換形式へ変換
- */
-function withLegacyTrajectoryStats(rawStats) {
+function normalize4Stats(rawStats) {
   const pow = rawStats?.POW ?? 65;
   const jmp = rawStats?.JMP ?? 65;
   const spd = rawStats?.SPD ?? 65;
-  const flx = rawStats?.FLX ?? rawStats?.TEC ?? 65;
-  return {
-    POW: pow,
-    JMP: jmp,
-    SPD: spd,
-    FLX: flx,
-    TEC: flx,
-    SRV: Math.round(pow * 0.55 + flx * 0.45),
-  };
+  const flx = rawStats?.FLX ?? rawStats?.TEC ?? rawStats?.SRV ?? 65;
+  return { POW: pow, JMP: jmp, SPD: spd, FLX: flx };
 }
 
-/**
- * 通信非依存・3対3セパタクロー正規試合進行エンジン
- */
+function getFlxWindowScale(stats) {
+  const flx = Math.max(30, Math.min(99, stats?.FLX ?? QTE.FLX_BASE_STAT));
+  const scale = 1.0 + ((flx - QTE.FLX_BASE_STAT) / 34) * 0.36;
+  return Math.max(QTE.MIN_WINDOW_SCALE, Math.min(QTE.MAX_WINDOW_SCALE, scale));
+}
+
 export class MatchEngine {
-  /**
-   * @param {Object} [options]
-   * @param {(event: Object) => void} [options.onEvent]
-   * @param {'player' | 'opponent'} [options.initialServingTeam='player']
-   */
   constructor(options = {}) {
     this.onEvent = options.onEvent || null;
     this.initialServingTeam = options.initialServingTeam || 'player';
@@ -89,7 +67,6 @@ export class MatchEngine {
     this.state = MATCH_STATES.SERVE_WAIT;
     this.stateTimer = 0;
 
-    // スコア・セット・サーブ権管理
     this.currentSet = 1;
     this.setStartingServer = this.initialServingTeam;
     this.servingTeam = this.initialServingTeam;
@@ -98,13 +75,11 @@ export class MatchEngine {
     this.setHistory = [];
     this.matchWinner = null;
 
-    // 試合スタッツ（リザルト画面用）
     this.stats = {
       player: { points: 0, rolling: 0, scissors: 0, tap: 0, block: 0, ace: 0 },
       opponent: { points: 0, rolling: 0, scissors: 0, tap: 0, block: 0, ace: 0 },
     };
 
-    // ラリー状態＆二重得点ガード
     this.rallyId = 0;
     this._scoredRallyId = -1;
     this.rallyTouchTeam = null;
@@ -113,7 +88,6 @@ export class MatchEngine {
     this.lastShotTag = 'POINT';
     this.isServeBallInFlight = false;
 
-    // ボール軌道＆ネット/ブロック判定フラグ
     this.trajectory = null;
     this.elapsed = 0;
     this.netEvaluated = false;
@@ -121,12 +95,12 @@ export class MatchEngine {
     this.lastBlockResult = null;
     this.lastPointInfo = null;
 
-    // サーブトス＆キック同期状態
     this.serveTossTarget = null;
     this.queuedServeKick = null;
     this.pendingServe = null;
 
-    // 3タッチ目アタック予備動作（モーション打点同期用）
+    // 3タッチ目 2段階アタック管理（ジャンプ滞空 → 空中シザース/ローリング）
+    this.pendingJump = null;
     this.pendingAttack = null;
 
     this.commandLog = [];
@@ -138,32 +112,20 @@ export class MatchEngine {
     return team === 'player' ? 'opponent' : 'player';
   }
 
-  /**
-   * サーブ待機時の正規フォーメーション座標を返す
-   * - 右アタッカー（killer: +sign側）／左トサー（feeder: -sign側）
-   * - サーブ側:
-   *   - tekong : サーブサークル中央 (x=0, z=±4.25m)
-   *   - killer : 自陣右ポール際クォーターサークル内（サーブ投球役）
-   *   - feeder : 自陣左ポール際クォーターサークル内（待機）
-   *
-   * @param {'player' | 'opponent'} team
-   */
   getServeFormation(team) {
     const sign = team === 'player' ? 1 : -1;
     const isServing = this.servingTeam === team;
 
     if (isServing) {
-      // クォーターサークル（中心: x=±3.05, z=0 / 半径 0.90m）の確実に内側（中心距離 ≒ 0.64m）
-      const qcX = COURT.HALF_WIDTH - 0.42; // 2.63m
+      const qcX = COURT.HALF_WIDTH - 0.42;
       const qcZ = 0.48;
       return {
         tekong: { x: 0, z: sign * COURT.SERVICE_CIRCLE_Z },
-        killer: { x: sign * qcX, z: sign * qcZ }, // 右側白い円の中（投げる人）
-        feeder: { x: -sign * qcX, z: sign * qcZ }, // 左側白い円の中
+        killer: { x: sign * qcX, z: sign * qcZ },
+        feeder: { x: -sign * qcX, z: sign * qcZ },
       };
     }
 
-    // レシーブ側陣形（後方中央＋右アタッカー・左トサー）
     return {
       tekong: { x: 0, z: sign * 4.75 },
       killer: { x: sign * 1.55, z: sign * 2.55 },
@@ -171,9 +133,6 @@ export class MatchEngine {
     };
   }
 
-  /**
-   * 点数無関係の1回交代のため常に残り1本
-   */
   getServesRemaining() {
     return 1;
   }
@@ -208,9 +167,11 @@ export class MatchEngine {
       elapsed: this.elapsed,
       touchCount: this.touchCount,
       lastTouchTeam: this.lastTouchTeam,
+      isServeBallInFlight: this.isServeBallInFlight,
       trajectory: this.trajectory,
       ball,
       tossTarget: this.tossTarget ? { ...this.tossTarget } : null,
+      pendingJump: this.pendingJump ? { ...this.pendingJump } : null,
       pendingAttack: this.pendingAttack ? { ...this.pendingAttack } : null,
       pendingServe: this.pendingServe ? { ...this.pendingServe } : null,
       lastBlockResult: this.lastBlockResult,
@@ -254,6 +215,9 @@ export class MatchEngine {
       case 'TOSS':
         return this._handleToss(command, actors);
 
+      case 'ATTACK_JUMP':
+        return this._handleAttackJump(command, actors);
+
       case 'ATTACK':
         return this._handleAttack(command, actors);
 
@@ -276,7 +240,6 @@ export class MatchEngine {
   update(dt, actors) {
     if (dt <= 0) return;
 
-    // 1. 得点後・セット終了後のインターバル遷移
     if (this.state === MATCH_STATES.POINT_SCORED) {
       this.stateTimer -= dt;
       if (this.stateTimer <= 0) {
@@ -298,7 +261,7 @@ export class MatchEngine {
       return;
     }
 
-    // 2. サーブトス滞空中（右クォーターサークルのアタッカー -> サーブサークルのテコン）
+    // サーブトス滞空中
     if (this.state === MATCH_STATES.SERVE_TOSS) {
       if (!this.trajectory) return;
       this.elapsed += dt;
@@ -314,10 +277,10 @@ export class MatchEngine {
         return;
       }
 
-      if (this.queuedServeKick && this.elapsed >= 0.32 && sample.vy <= 1.6 && sample.y <= 2.45) {
+      if (this.queuedServeKick && this.elapsed >= 0.3 && sample.vy <= 1.8 && sample.y <= 2.5) {
         const queued = this.queuedServeKick;
         this.queuedServeKick = null;
-        this._beginServeSwing(queued);
+        this._beginServeSwing(queued, sample, actors);
         return;
       }
 
@@ -333,13 +296,27 @@ export class MatchEngine {
       return;
     }
 
-    // 3. ラリー中
+    // ラリー中
     if (this.state === MATCH_STATES.RALLY) {
       if (!this.trajectory) return;
       this.elapsed += dt;
       const sample = sampleTrajectory(this.trajectory, this.elapsed);
 
-      // 3-A. アタック予備動作カウントダウン完了 → 打点発射
+      // ジャンプ滞空タイマー更新（3タッチ目2段階アタック用）
+      if (this.pendingJump) {
+        this.pendingJump.elapsed += dt;
+        if (this.pendingJump.elapsed >= this.pendingJump.duration) {
+          const ended = this.pendingJump;
+          this.pendingJump = null;
+          this._emit({
+            type: 'ATTACK_JUMP_ENDED',
+            team: ended.team,
+            role: ended.role,
+          });
+        }
+      }
+
+      // アタック予備動作完了 → 打点発射
       if (this.pendingAttack) {
         this.pendingAttack.timer -= dt;
         if (this.pendingAttack.timer <= 0 || sample.landed || sample.y <= 0.65) {
@@ -351,7 +328,7 @@ export class MatchEngine {
         return;
       }
 
-      // 3-B. Z=0（ネット平面）通過瞬間のネット接触＆ブロック衝突判定
+      // ネット通過＆ブロック衝突判定
       const net = this.trajectory.netCheck;
       if (!this.netEvaluated && net.crossesNet && net.tNet !== null && this.elapsed >= net.tNet) {
         this.netEvaluated = true;
@@ -407,11 +384,10 @@ export class MatchEngine {
           }
         }
 
-        // ネットを通過 → 守備側ネット際ブロッカーとの空間衝突判定
         const defendingTeam = this.trajectory.velocity.vz < 0 ? 'opponent' : 'player';
         const attackingTeam = MatchEngine.opposite(defendingTeam);
         const blocker = this._pickActiveBlocker(defendingTeam, net.xAtNet, actors);
-        const attackerStats = withLegacyTrajectoryStats(
+        const attackerStats = normalize4Stats(
           actors?.[attackingTeam]?.killer?.stats || {
             POW: this.trajectory.power || 70,
             JMP: 70,
@@ -423,7 +399,7 @@ export class MatchEngine {
         if (blocker) {
           const blockerForEval = {
             ...blocker,
-            stats: withLegacyTrajectoryStats(blocker.stats),
+            stats: normalize4Stats(blocker.stats),
           };
           const blockResult = evaluateBlockCollision(this.trajectory, blockerForEval, attackerStats);
           this.lastBlockResult = blockResult;
@@ -438,21 +414,19 @@ export class MatchEngine {
             this.elapsed = 0;
             this.netEvaluated = true;
             this.isServeBallInFlight = false;
+            this.pendingJump = null;
 
             if (blockResult.outcome === 'stuff_block') {
-              // 完全ブロック：相手（攻撃側）コートへ跳ね返る
               this.lastTouchTeam = defendingTeam;
               this.rallyTouchTeam = attackingTeam;
               this.touchCount = 0;
               this.lastShotTag = 'SHUTOUT_BLOCK';
             } else if (blockResult.outcome === 'one_touch') {
-              // ブロック成立＆自陣残留 → 1タッチ消費（残り2タッチ）
               this.lastTouchTeam = defendingTeam;
               this.rallyTouchTeam = defendingTeam;
               this.touchCount = 1;
               this.lastShotTag = 'POINT';
             } else if (blockResult.outcome === 'blast_through') {
-              // 弾き飛ばされて自陣残留 → 1タッチ消費（そのまま落ちれば BLAST_THROUGH で攻撃側得点）
               this.lastTouchTeam = defendingTeam;
               this.rallyTouchTeam = defendingTeam;
               this.touchCount = 1;
@@ -483,7 +457,6 @@ export class MatchEngine {
         }
       }
 
-      // 3-C. 床着弾（ワンバウンド）判定
       if (sample.landed) {
         this._resolveFloorLanding(sample);
       }
@@ -522,6 +495,7 @@ export class MatchEngine {
     this.elapsed = 0;
     this.netEvaluated = false;
     this.tossTarget = null;
+    this.pendingJump = null;
     this.pendingAttack = null;
     this.queuedServeKick = null;
     this.pendingServe = null;
@@ -543,9 +517,6 @@ export class MatchEngine {
     });
   }
 
-  /**
-   * サーブ開始：右クォーターサークル内のアタッカー（killer）が中央のテコンへトスを投げる
-   */
   _handleRequestServeToss(command, actors) {
     if (this.state !== MATCH_STATES.SERVE_WAIT) return false;
     if (command.team && command.team !== this.servingTeam) return false;
@@ -601,7 +572,7 @@ export class MatchEngine {
     return true;
   }
 
-  _handleServeKick(command) {
+  _handleServeKick(command, actors) {
     if (this.state !== MATCH_STATES.SERVE_TOSS || !this.trajectory) return false;
     if (command.team && command.team !== this.servingTeam) return false;
     if (this.pendingServe) return false;
@@ -611,9 +582,10 @@ export class MatchEngine {
       team: this.servingTeam,
       aimX: command.aimX ?? 0,
       powerRatio: command.powerRatio ?? 0.85,
+      fromSwipe: Boolean(command.fromSwipe),
     };
 
-    if (this.elapsed < 0.32 || (sample.vy > 1.6 && sample.y > 2.35)) {
+    if (this.elapsed < 0.3 || (sample.vy > 1.8 && sample.y > 2.45)) {
       this.queuedServeKick = payload;
       this._emit({
         type: 'SERVE_KICK_QUEUED',
@@ -622,32 +594,56 @@ export class MatchEngine {
       return true;
     }
 
-    this._beginServeSwing(payload);
+    this._beginServeSwing(payload, sample, actors);
     return true;
   }
 
-  _beginServeSwing(payload) {
+  _beginServeSwing(payload, sample, actors) {
+    const tekongStats = normalize4Stats(actors?.[payload.team]?.tekong?.stats);
+    const flxScale = getFlxWindowScale(tekongStats);
+
+    // 理想打点（高さ 1.75m 付近・下降中）との誤差を FLX 許容幅で評価
+    const idealY = 1.75;
+    const distY = Math.abs((sample?.y ?? idealY) - idealY);
+    const perfectBand = 0.24 * flxScale;
+    const goodBand = 0.54 * flxScale;
+
+    let timingGrade = 'NORMAL';
+    let timingQuality = 0.68;
+    if (distY <= perfectBand) {
+      timingGrade = 'PERFECT';
+      timingQuality = 1.0;
+    } else if (distY <= goodBand) {
+      timingGrade = 'GOOD';
+      timingQuality = 0.86;
+    }
+
+    const impactDelay = payload.fromSwipe ? 0.18 : 0.22;
     this.pendingServe = {
       ...payload,
-      timer: 0.24,
+      timingGrade,
+      timingQuality,
+      timer: impactDelay,
     };
+
     this._emit({
       type: 'SERVE_SWING_STARTED',
       team: payload.team,
-      impactDelay: 0.24,
+      timingGrade,
+      impactDelay,
     });
   }
 
   _executeServeKickNow(command, sample, actors) {
     const team = this.servingTeam;
     const targetTeam = MatchEngine.opposite(team);
-    const tekongStats = withLegacyTrajectoryStats(
+    const tekongStats = normalize4Stats(
       actors?.[team]?.tekong?.stats || { POW: 68, JMP: 64, SPD: 62, FLX: 68 }
     );
 
     const aimX = Math.max(-1, Math.min(1, command.aimX ?? 0));
-    const idealDist = Math.abs(sample.y - 1.82);
-    const timingQuality = Math.max(0.45, Math.min(1, 1 - idealDist * 0.55));
+    const timingQuality = command.timingQuality ?? 0.82;
+    const timingGrade = command.timingGrade || 'GOOD';
     const powerRatio = Math.max(0.45, Math.min(1, command.powerRatio ?? timingQuality));
 
     const origin = {
@@ -659,6 +655,7 @@ export class MatchEngine {
     const traj = createServeTrajectory(origin, {
       aimX,
       powerRatio,
+      timingQuality,
       targetSide: targetTeam,
       serverStats: tekongStats,
     });
@@ -674,6 +671,7 @@ export class MatchEngine {
     this.lastShotTag = 'SERVICE_ACE';
     this.isServeBallInFlight = true;
     this.tossTarget = null;
+    this.pendingJump = null;
     this.pendingAttack = null;
 
     this._emit({
@@ -682,13 +680,14 @@ export class MatchEngine {
       origin,
       trajectory: traj,
       timingQuality,
+      timingGrade,
       snapshot: this.getSnapshot(),
     });
     return true;
   }
 
   /**
-   * 1タッチ目レシーブ（左側トサーの方向へ上げる）
+   * 1タッチ目レシーブ（画面タップ式サーブレシーブの精度反映対応）
    */
   _handleReceive(command, actors) {
     if (this.state !== MATCH_STATES.RALLY || !this.trajectory || this.pendingAttack) return false;
@@ -710,22 +709,32 @@ export class MatchEngine {
 
     const sample = sampleTrajectory(this.trajectory, this.elapsed);
     const sign = team === 'player' ? 1 : -1;
-    // 左側（-sign）に陣取るトサーへ向けてレシーブを上げる
     const feederPos = actors?.[team]?.feeder || { x: -sign * 1.15, z: sign * 2.15 };
     const receiverRole = command.role || 'tekong';
+    const timingQuality = Math.max(0.45, Math.min(1.0, command.timingQuality ?? 0.85));
+    const timingGrade = command.timingGrade || 'GOOD';
 
-    const receiveTarget =
+    // タイミング品質が低いほどトサーへの返球が少し乱れる
+    const scatter = (1 - timingQuality) * 0.85;
+    const jitterX = (Math.random() * 2 - 1) * scatter;
+    const jitterZ = (Math.random() * 2 - 1) * scatter * 0.6;
+
+    const baseTarget =
       receiverRole === 'feeder'
         ? {
             x: Math.max(-1.6, Math.min(1.6, feederPos.x * 0.55 - sign * 0.3)),
-            y: 0,
             z: sign * Math.max(1.65, Math.min(2.65, Math.abs(feederPos.z) - 0.25)),
           }
         : {
             x: Math.max(-1.75, Math.min(1.75, feederPos.x * 0.45 - sign * 0.6)),
-            y: 0,
             z: sign * 2.15,
           };
+
+    const receiveTarget = {
+      x: Math.max(-2.35, Math.min(2.35, baseTarget.x + jitterX)),
+      y: 0,
+      z: sign * Math.max(1.4, Math.min(3.5, Math.abs(baseTarget.z) + jitterZ)),
+    };
 
     const origin = {
       x: sample.x,
@@ -733,7 +742,9 @@ export class MatchEngine {
       z: sample.z,
     };
 
-    const traj = createTrajectory(origin, receiveTarget, 1.3, { shotType: 'RECEIVE' });
+    const flightTime = 1.24 + (1 - timingQuality) * 0.24;
+    const traj = createTrajectory(origin, receiveTarget, flightTime, { shotType: 'RECEIVE' });
+    const wasServeReceive = this.isServeBallInFlight;
 
     this.trajectory = traj;
     this.elapsed = 0;
@@ -743,6 +754,7 @@ export class MatchEngine {
     this.touchCount = nextTouchCount;
     this.isServeBallInFlight = false;
     this.tossTarget = null;
+    this.pendingJump = null;
     this.lastShotTag = 'POINT';
 
     this._emit({
@@ -750,6 +762,9 @@ export class MatchEngine {
       team,
       role: receiverRole,
       touchCount: this.touchCount,
+      wasServeReceive,
+      timingQuality,
+      timingGrade,
       origin,
       trajectory: traj,
       snapshot: this.getSnapshot(),
@@ -757,9 +772,6 @@ export class MatchEngine {
     return true;
   }
 
-  /**
-   * 2タッチ目スワイプトス（左トサー -> 右アタッカー打点）
-   */
   _handleToss(command, actors) {
     if (this.state !== MATCH_STATES.RALLY || !this.trajectory || this.pendingAttack) return false;
 
@@ -797,7 +809,7 @@ export class MatchEngine {
     };
 
     const feederRole = command.role || 'feeder';
-    const feederStats = withLegacyTrajectoryStats(actors?.[team]?.[feederRole]?.stats);
+    const feederStats = normalize4Stats(actors?.[team]?.[feederRole]?.stats);
     const { trajectory: traj, attackSpot } = createTossTrajectory(
       origin,
       tossData,
@@ -813,6 +825,7 @@ export class MatchEngine {
     this.touchCount = nextTouchCount;
     this.isServeBallInFlight = false;
     this.tossTarget = attackSpot;
+    this.pendingJump = null;
     this.lastShotTag = 'POINT';
 
     this._emit({
@@ -829,12 +842,55 @@ export class MatchEngine {
     return true;
   }
 
+  /**
+   * 3タッチ目・第1段階：アタック用ジャンプ開始
+   * 滞空時間中に「シザース」または「ローリング」を押すことで空中アタックへ移行する
+   */
+  _handleAttackJump(command, actors) {
+    if (this.state !== MATCH_STATES.RALLY || !this.trajectory || this.pendingAttack) return false;
+    const team = command.team;
+    if (!team || this.rallyTouchTeam !== team || this.touchCount !== 2) return false;
+    if (this.pendingJump && this.pendingJump.team === team) return false;
+
+    const role = command.role || 'killer';
+    const stats = normalize4Stats(actors?.[team]?.[role]?.stats);
+    const jmpNorm = Math.max(0.3, Math.min(1.0, stats.JMP / 100));
+    const duration = 0.64 + (jmpNorm - 0.5) * 0.22; // JMP が高いほど滞空猶予が長い
+
+    this.pendingJump = {
+      team,
+      role,
+      elapsed: 0,
+      duration,
+      peakY: 2.25 + jmpNorm * 0.85,
+    };
+
+    this._emit({
+      type: 'ATTACK_JUMPED',
+      team,
+      role,
+      duration,
+      snapshot: this.getSnapshot(),
+    });
+    return true;
+  }
+
+  /**
+   * 3タッチ目・アタック発動（SCISSORS / ROLLING）
+   * - requireJump: true（プレイヤー操作）のときは、ジャンプ中のみ発動可能
+   * - ジャンプ中発動は予備動作を短縮し、頂点タイミング一致度で timingQuality を算出
+   */
   _handleAttack(command, actors) {
     if (this.state !== MATCH_STATES.RALLY || !this.trajectory || this.pendingAttack) return false;
 
     const team = command.team;
-    const attackType = command.attackType;
-    if (!team || !attackType) return false;
+    const attackType = command.attackType === 'rolling' ? 'rolling' : 'scissors';
+    if (!team) return false;
+
+    const isAirborne = Boolean(this.pendingJump && this.pendingJump.team === team);
+    if (command.requireJump && !isAirborne) {
+      return false;
+    }
 
     const nextTouchCount = this.rallyTouchTeam === team ? this.touchCount + 1 : 1;
     if (nextTouchCount > MATCH_RULES.MAX_TOUCHES) {
@@ -850,18 +906,36 @@ export class MatchEngine {
 
     const sample = sampleTrajectory(this.trajectory, this.elapsed);
     const attackerRole = command.role || 'killer';
-    const attackerStats = withLegacyTrajectoryStats(actors?.[team]?.[attackerRole]?.stats);
+    const attackerStats = normalize4Stats(actors?.[team]?.[attackerRole]?.stats);
     const avail = getAttackAvailability(sample.y, attackerStats);
     if (!avail[attackType] && !command.force) {
       return false;
     }
 
-    const impactDelayMap = {
-      tap: 0.13,
-      scissors: 0.38,
-      rolling: 0.41,
-    };
-    const impactDelay = command.immediate ? 0 : (impactDelayMap[attackType] ?? 0.16);
+    // 空中ジャンプからの派生タイミング評価（FLXで判定幅拡大）
+    let timingQuality = 0.85;
+    let timingGrade = 'GOOD';
+    if (isAirborne) {
+      const flxScale = getFlxWindowScale(attackerStats);
+      const jumpProgress = this.pendingJump.elapsed / Math.max(this.pendingJump.duration, 0.1);
+      const peakDiff = Math.abs(jumpProgress - 0.48); // ジャンプ頂点付近がベスト
+      if (peakDiff <= 0.18 * flxScale) {
+        timingQuality = 1.0;
+        timingGrade = 'PERFECT';
+      } else if (peakDiff <= 0.34 * flxScale) {
+        timingQuality = 0.88;
+        timingGrade = 'GOOD';
+      } else {
+        timingQuality = 0.72;
+        timingGrade = 'NORMAL';
+      }
+      this.pendingJump = null;
+    }
+
+    const impactDelayMap = isAirborne
+      ? { scissors: 0.16, rolling: 0.2 }
+      : { scissors: 0.36, rolling: 0.4 };
+    const impactDelay = command.immediate ? 0 : (impactDelayMap[attackType] ?? 0.2);
 
     this.pendingAttack = {
       team,
@@ -871,6 +945,9 @@ export class MatchEngine {
       timer: impactDelay,
       lockedHeight: sample.y,
       touchCount: nextTouchCount,
+      timingQuality,
+      timingGrade,
+      fromJump: isAirborne,
       intentionalOutBias: command.intentionalOutBias || 0,
     };
 
@@ -879,6 +956,8 @@ export class MatchEngine {
       team,
       role: this.pendingAttack.role,
       attackType,
+      fromJump: isAirborne,
+      timingGrade,
       ballPos: { x: sample.x, y: sample.y, z: sample.z },
       impactDelay,
     });
@@ -897,11 +976,11 @@ export class MatchEngine {
     const targetSide = MatchEngine.opposite(team);
     const sideSign = team === 'player' ? 1 : -1;
     const attackerRole = pending.role || 'killer';
-    const killerStats = withLegacyTrajectoryStats(
+    const killerStats = normalize4Stats(
       actors?.[team]?.[attackerRole]?.stats || { POW: 72, JMP: 72, SPD: 65, FLX: 65 }
     );
 
-    const strikeY = Math.max(1.22, sample.y, pending.lockedHeight * 0.94);
+    const strikeY = Math.max(1.35, sample.y, pending.lockedHeight * 0.94);
     const origin = {
       x: sample.x,
       y: strikeY,
@@ -910,6 +989,7 @@ export class MatchEngine {
 
     let traj = createAttackTrajectory(pending.attackType, origin, {
       aimX: pending.aimX,
+      timingQuality: pending.timingQuality ?? 0.85,
       targetSide,
       attackerStats: killerStats,
     });
@@ -936,20 +1016,17 @@ export class MatchEngine {
     this.touchCount = 0;
     this.isServeBallInFlight = false;
     this.tossTarget = null;
+    this.pendingJump = null;
 
-    if (pending.attackType === 'rolling') {
-      this.lastShotTag = 'ROLLING_SPIKE';
-    } else if (pending.attackType === 'scissors') {
-      this.lastShotTag = 'SCISSORS_SPIKE';
-    } else {
-      this.lastShotTag = 'TAP_SHOT';
-    }
+    this.lastShotTag = pending.attackType === 'rolling' ? 'ROLLING_SPIKE' : 'SCISSORS_SPIKE';
 
     this._emit({
       type: 'ATTACK_LAUNCHED',
       team,
       role: attackerRole,
       attackType: pending.attackType,
+      timingGrade: pending.timingGrade,
+      timingQuality: pending.timingQuality,
       origin,
       trajectory: traj,
       snapshot: this.getSnapshot(),
@@ -965,10 +1042,6 @@ export class MatchEngine {
     });
     return true;
   }
-
-  /* ========================================================================
-   * ネット際ブロッカー選出＆着弾イン/アウト・得点・セット遷移処理
-   * ======================================================================== */
 
   _pickActiveBlocker(defendingTeam, xAtNet, actors) {
     const teamActors = actors?.[defendingTeam];
@@ -1047,8 +1120,6 @@ export class MatchEngine {
       this.stats[winner].rolling += 1;
     } else if (reason === 'SCISSORS_SPIKE') {
       this.stats[winner].scissors += 1;
-    } else if (reason === 'TAP_SHOT') {
-      this.stats[winner].tap += 1;
     } else if (reason === 'SHUTOUT_BLOCK') {
       this.stats[winner].block += 1;
     } else if (reason === 'SERVICE_ACE') {
@@ -1082,6 +1153,7 @@ export class MatchEngine {
 
     this.state = MATCH_STATES.POINT_SCORED;
     this.stateTimer = MATCH_RULES.POINT_DISPLAY_TIME;
+    this.pendingJump = null;
     this.pendingAttack = null;
     this.queuedServeKick = null;
     this.pendingServe = null;
@@ -1093,9 +1165,6 @@ export class MatchEngine {
     });
   }
 
-  /**
-   * サーブ権更新：点数に関係なく1回交代
-   */
   _updateServingTeamAfterPoint() {
     this.servingTeam = MatchEngine.opposite(this.servingTeam);
   }
