@@ -9,6 +9,7 @@ import { Athlete } from './entities/Athlete.js';
 import { TeamController } from './entities/TeamController.js';
 import { AI_PRESETS, CpuBrain } from './entities/CpuBrain.js';
 import { LandscapeHUD } from './ui/LandscapeHUD.js';
+import { MenuFlow } from './ui/MenuFlow.js';
 import { MATCH_STATES, MatchEngine } from './core/MatchEngine.js';
 
 // スマホ横持ち時の長押しメニュー・ピンチズームを抑止
@@ -36,7 +37,7 @@ const playerTeam = new TeamController(sceneManager.scene, 'player');
 tpsCamera.snapTo(playerTeam.getActiveAthlete().position);
 
 // 3. 相手3人チーム（tekong, feeder, killer）を構築
-const opponentAppearance = {
+const defaultOpponentAppearance = {
   jerseyColor: 0xb91c1c,
   jerseyTrimColor: 0xfef08a,
   shortsColor: 0x18181b,
@@ -53,7 +54,7 @@ const opponentTeam = {
     teamSide: 'opponent',
     homePosition: { x: 0, z: -COURT.SERVICE_CIRCLE_Z },
     stats: { POW: 62, JMP: 60, SPD: 58, TEC: 62, SRV: 68 },
-    appearance: opponentAppearance,
+    appearance: defaultOpponentAppearance,
   }),
   feeder: new Athlete({
     id: 'opp_feeder',
@@ -61,7 +62,7 @@ const opponentTeam = {
     teamSide: 'opponent',
     homePosition: { x: -1.45, z: -2.25 },
     stats: { POW: 56, JMP: 56, SPD: 62, TEC: 70, SRV: 52 },
-    appearance: opponentAppearance,
+    appearance: defaultOpponentAppearance,
   }),
   killer: new Athlete({
     id: 'opp_killer',
@@ -69,13 +70,13 @@ const opponentTeam = {
     teamSide: 'opponent',
     homePosition: { x: 1.25, z: -1.05 },
     stats: { POW: 68, JMP: 72, SPD: 60, TEC: 62, SRV: 52 },
-    appearance: opponentAppearance,
+    appearance: defaultOpponentAppearance,
   }),
 };
 
 Object.values(opponentTeam).forEach((athlete) => sceneManager.scene.add(athlete.root));
 
-// 4. 演出・リーチ定数およびローカル視覚状態
+// 4. 演出・リーチ定数およびローカル視覚・進行状態
 const REACH = Object.freeze({
   RECEIVE: 1.95,
   TOSS: 1.95,
@@ -107,6 +108,10 @@ const ATTACK_VFX = Object.freeze({
 });
 
 const localState = {
+  appMode: 'menu', // 'menu' | 'match'
+  activeStage: null,
+  menuCameraAngle: 0,
+
   pendingPlayerToss: null,
   manualReceiveBoost: 0,
 
@@ -123,10 +128,7 @@ function buildActorsSnapshot() {
     y: athlete.position.y,
     z: athlete.position.z,
     isJumping: Boolean(athlete.action && athlete.action.state === ANIM_STATES.BLOCK),
-    jumpElevation: Math.max(
-      athlete.root.position.y - athlete.position.y,
-      athlete.model.getJumpElevation()
-    ),
+    jumpElevation: athlete.getTotalJumpElevation(),
     stats: athlete.stats,
   });
 
@@ -144,6 +146,76 @@ function buildActorsSnapshot() {
   };
 }
 
+/**
+ * 編成データ（強化後ステータス＆外見）を自陣3選手へ反映
+ */
+function applyPlayerLineupToCourt(lineupCharacters) {
+  if (!lineupCharacters) return;
+  for (const role of ['tekong', 'feeder', 'killer']) {
+    const data = lineupCharacters[role];
+    const athlete = playerTeam.getAthlete(role);
+    if (data && athlete) {
+      athlete.applyCharacterData({
+        id: data.id,
+        name: data.name,
+        stats: data.stats,
+        appearance: data.appearance,
+      });
+    }
+  }
+}
+
+/**
+ * 選択ステージの相手ユニフォーム・3選手ステータス・AIプロファイルを適用
+ */
+function applyStageToOpponent(stage) {
+  if (!stage) return;
+  localState.activeStage = stage;
+
+  for (const role of ['tekong', 'feeder', 'killer']) {
+    const opp = opponentTeam[role];
+    const rosterEntry = stage.roster?.[role];
+    if (!opp) continue;
+    opp.applyCharacterData({
+      id: `${stage.id}_${role}`,
+      name: rosterEntry?.name || role.toUpperCase(),
+      stats: rosterEntry?.stats,
+      appearance: stage.uniform || defaultOpponentAppearance,
+    });
+  }
+
+  if (cpuBrain && stage.aiProfile) {
+    cpuBrain.setProfile(stage.aiProfile);
+  }
+}
+
+/**
+ * メニューからの試合開始処理
+ */
+function startTourMatch({ stage, lineupCharacters }) {
+  applyPlayerLineupToCourt(lineupCharacters);
+  applyStageToOpponent(stage);
+
+  localState.appMode = 'match';
+  localState.bounceActive = false;
+  localState.pendingPlayerToss = null;
+  localState.manualReceiveBoost = 0;
+
+  hud.hideMatchResult();
+  matchEngine.dispatchAction(
+    { type: 'START_MATCH', initialServingTeam: 'player' },
+    buildActorsSnapshot()
+  );
+  tpsCamera.snapTo(playerTeam.getActiveAthlete().position);
+
+  hud.showCallout(
+    `STAGE ${stage.stageNumber}`,
+    `${stage.nameJa}  (${stage.styleTag})`,
+    '#38bdf8',
+    1600
+  );
+}
+
 // 6. 横画面アクション＆試合HUD初期化
 const hud = new LandscapeHUD({
   onServeAction: () => handlePlayerServeButton(),
@@ -152,15 +224,23 @@ const hud = new LandscapeHUD({
   onBlock: () => handlePlayerBlockButton(),
   onSwitchRole: () => handlePlayerSwitchButton(),
   onRematch: () => {
-    matchEngine.dispatchAction(
-      { type: 'REMATCH', initialServingTeam: 'player' },
-      buildActorsSnapshot()
-    );
+    if (localState.activeStage && menuFlow) {
+      startTourMatch({
+        stage: localState.activeStage,
+        lineupCharacters: menuFlow.getActiveLineupCharacters(),
+      });
+    } else {
+      matchEngine.dispatchAction(
+        { type: 'REMATCH', initialServingTeam: 'player' },
+        buildActorsSnapshot()
+      );
+    }
   },
 });
 
 // 7. 試合進行エンジン（MatchEngine）＆ 本格対戦CPU思考AI（CpuBrain）初期化
 let cpuBrain = null;
+let menuFlow = null;
 
 const matchEngine = new MatchEngine({
   initialServingTeam: 'player',
@@ -174,7 +254,7 @@ cpuBrain = new CpuBrain({
   aiProfile: AI_PRESETS.standard,
 });
 
-// デバッグ・検証用にブラウザコンソールからAI難易度を即時切替可能（例: window.setCpuProfile('ace')）
+// デバッグ・検証用にブラウザコンソールからAI難易度を即時切替可能
 window.setCpuProfile = (presetOrObj) => {
   const profile =
     typeof presetOrObj === 'string' ? AI_PRESETS[presetOrObj] || AI_PRESETS.standard : presetOrObj;
@@ -186,6 +266,8 @@ window.setCpuProfile = (presetOrObj) => {
  * 2タッチ目スワイプトス入力 → dispatchAction 経由で MatchEngine へ送信
  */
 inputAdapter.onTossSwipe = (tossData) => {
+  if (localState.appMode !== 'match') return;
+
   const snap = matchEngine.getSnapshot();
   if (
     snap.state !== MATCH_STATES.RALLY ||
@@ -210,6 +292,7 @@ inputAdapter.onTossSwipe = (tossData) => {
 };
 
 function handlePlayerServeButton() {
+  if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
   if (snap.servingTeam !== 'player') return;
 
@@ -228,6 +311,7 @@ function handlePlayerServeButton() {
 }
 
 function handlePlayerAttackButton(attackType) {
+  if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
   if (
     snap.state !== MATCH_STATES.RALLY ||
@@ -261,6 +345,7 @@ function handlePlayerAttackButton(attackType) {
 }
 
 function handlePlayerReceiveButton() {
+  if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
   if (snap.state !== MATCH_STATES.RALLY) return;
   const active = playerTeam.getActiveAthlete();
@@ -269,6 +354,7 @@ function handlePlayerReceiveButton() {
 }
 
 function handlePlayerBlockButton() {
+  if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
   if (snap.state !== MATCH_STATES.RALLY) return;
 
@@ -285,6 +371,7 @@ function handlePlayerBlockButton() {
 }
 
 function handlePlayerSwitchButton() {
+  if (localState.appMode !== 'match') return;
   const nextRole = playerTeam.activeRole === 'killer' ? 'tekong' : 'killer';
   matchEngine.dispatchAction(
     { type: 'SWITCH_ROLE', team: 'player', role: nextRole },
@@ -293,7 +380,7 @@ function handlePlayerSwitchButton() {
 }
 
 /**
- * MatchEngine からのドメインイベントを受け取り、CpuBrain・モーション・VFX・カメラ・HUDを駆動する
+ * MatchEngine からのドメインイベントを受け取り、CpuBrain・モーション・VFX・カメラ・HUD・MenuFlowを駆動する
  */
 function handleMatchEvent(ev) {
   if (cpuBrain) {
@@ -334,7 +421,11 @@ function handleMatchEvent(ev) {
       hud.updateServeState({ phase: 'wait', isPlayerServing });
       hud.setStatus(isPlayerServing ? 'YOUR SERVE' : 'CPU SERVE', 'tekong');
 
-      if (ev.snapshot.scores.player + ev.snapshot.scores.opponent > 0 && ev.servesRemaining === 3) {
+      if (
+        localState.appMode === 'match' &&
+        ev.snapshot.scores.player + ev.snapshot.scores.opponent > 0 &&
+        ev.servesRemaining === 3
+      ) {
         hud.showCallout(
           'CHANGE SERVE!',
           isPlayerServing ? '3本交代 → あなたのサーブ権' : '3本交代 → CPUのサーブ権',
@@ -614,7 +705,17 @@ function handleMatchEvent(ev) {
     case 'MATCH_ENDED': {
       hud.updateScoreboard(ev.snapshot);
       hud.setMode('idle');
-      hud.showMatchResult(ev.snapshot);
+      hud.hideMatchResult();
+      localState.appMode = 'menu';
+
+      if (menuFlow && localState.activeStage) {
+        menuFlow.recordAndShowMatchResult({
+          stage: localState.activeStage,
+          snapshot: ev.snapshot,
+        });
+      } else {
+        hud.showMatchResult(ev.snapshot);
+      }
       break;
     }
 
@@ -712,7 +813,8 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
           candidate.position.x - snap.trajectory.target.x,
           candidate.position.z - snap.trajectory.target.z
         );
-        const effReach = candidate === active ? reach : REACH.RECEIVE * 0.78;
+        const tecBonus = candidate.getReceiveReachBonus();
+        const effReach = (candidate === active ? reach : REACH.RECEIVE * 0.78) + tecBonus;
         if (distBall <= effReach || distTarget <= effReach) {
           localState.manualReceiveBoost = 0;
           matchEngine.dispatchAction(
@@ -776,6 +878,76 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
 }
 
 /* ==========================================================================
+ * メニュー背景の3Dライブステージ演出
+ * ========================================================================== */
+
+function updateMenuBackground(dt) {
+  localState.menuCameraAngle += dt * 0.18;
+  const r = 9.4;
+  sceneManager.camera.position.set(
+    Math.sin(localState.menuCameraAngle) * r,
+    4.6,
+    Math.cos(localState.menuCameraAngle) * r + 1.2
+  );
+  sceneManager.camera.lookAt(0, 1.35, 0);
+
+  // 背景の6選手は自然な待機呼吸モーションを継続
+  const zeroMove = { x: 0, z: 0, magnitude: 0 };
+  playerTeam.update(dt, zeroMove, {
+    phase: 'idle',
+    touchCount: 0,
+    ballPos: { x: 0, y: 1.5, z: 0 },
+    ballTarget: null,
+    tossTarget: null,
+  });
+
+  for (const role of ['tekong', 'feeder', 'killer']) {
+    const opp = opponentTeam[role];
+    opp.updateTowardsTarget(opp.position.x, opp.position.z, dt, 0.3, { x: 0, z: 2.5 });
+  }
+}
+
+/* ==========================================================================
+ * データ読込（characters.json / stages.json）＆ MenuFlow 起動
+ * ========================================================================== */
+
+async function initGameDataAndMenus() {
+  const [charsRes, stagesRes] = await Promise.all([
+    fetch(new URL('./data/characters.json', import.meta.url)),
+    fetch(new URL('./data/stages.json', import.meta.url)),
+  ]);
+  const charsJson = await charsRes.json();
+  const stagesJson = await stagesRes.json();
+
+  menuFlow = new MenuFlow({
+    characters: charsJson.characters || [],
+    stages: stagesJson.stages || [],
+    onStartMatch: (payload) => startTourMatch(payload),
+    onLineupChanged: (lineupCharacters) => applyPlayerLineupToCourt(lineupCharacters),
+    onReturnToMenu: () => {
+      localState.appMode = 'menu';
+      hud.setMode('idle');
+      hud.hideMatchResult();
+      ballRenderer.clearTrail();
+      ballRenderer.hideLandingRing();
+    },
+  });
+
+  // セーブ済みの編成＆初期ステージ外見を3D背景コートへ即時反映
+  applyPlayerLineupToCourt(menuFlow.getActiveLineupCharacters());
+  const firstStage = menuFlow.getStageByIndex(menuFlow.selectedStageIndex);
+  if (firstStage) applyStageToOpponent(firstStage);
+
+  hud.setMode('idle');
+}
+
+initGameDataAndMenus().catch((err) => {
+  console.error('Failed to load game data:', err);
+  // 万一JSON取得失敗時でもそのまま試合テストできるようフォールバック
+  localState.appMode = 'match';
+});
+
+/* ==========================================================================
  * メインループ
  * ========================================================================== */
 
@@ -786,6 +958,12 @@ function animate() {
 
   const rawDt = Math.min(clock.getDelta(), 0.05);
   const { simDt } = sceneManager.stepFrame(rawDt);
+
+  if (localState.appMode !== 'match') {
+    updateMenuBackground(rawDt);
+    sceneManager.render();
+    return;
+  }
 
   if (simDt > 0) {
     const actorsSnapshot = buildActorsSnapshot();
