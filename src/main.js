@@ -127,10 +127,10 @@ Object.values(opponentTeam).forEach((athlete) => sceneManager.scene.add(athlete.
 
 // 4. 演出・リーチ定数およびローカル視覚・進行状態
 const REACH = Object.freeze({
-  RECEIVE: 1.15,            // 旧 1.95（アタックレシーブ半径）
+  RECEIVE: 1.00,            // 旧 1.95（アタックレシーブ半径）
   SERVE_RECEIVE_TAP: 1.55,  // 旧 2.85（サーブレシーブ半径）
-  TOSS: 1.95,
-  ATTACK: 2.55,
+  TOSS: 1.0,
+  ATTACK: 1.75,
 });
 
 // サーブレシーブ（ボール位置タップ）の肌感調整用定数
@@ -215,6 +215,10 @@ function buildActorsSnapshot() {
     z: athlete.position.z,
     isJumping: Boolean(athlete.action && athlete.action.state === ANIM_STATES.BLOCK),
     jumpElevation: athlete.getTotalJumpElevation(),
+    strikeHeight:
+      typeof athlete.getAttackStrikeHeight === 'function'
+        ? athlete.getAttackStrikeHeight()
+        : 1.35 + athlete.getTotalJumpElevation() * 2.55,
     stats: athlete.stats,
   });
 
@@ -288,6 +292,7 @@ function startTourMatch({ stage, lineupCharacters }) {
   localState.pendingPlayerToss = null;
   localState.manualReceiveBoost = 0;
   localState.queuedServeReceive = null;
+  localState.queuedAttackReceive = null;
   localState.lastScoringAttackType = null;
 
   hud.hideMatchResult();
@@ -757,6 +762,7 @@ function handleMatchEvent(ev) {
       localState.pendingPlayerToss = null;
       localState.manualReceiveBoost = 0;
       localState.queuedServeReceive = null;
+      localState.queuedAttackReceive = null;
       localState.lastScoringAttackType = null;
 
       // 両チーム6人を正規サーブフォーメーションへ配置
@@ -968,20 +974,60 @@ function handleMatchEvent(ev) {
     }
 
     case 'ATTACK_STARTED': {
-      const spec = ATTACK_VFX[ev.attackType] || ATTACK_VFX.scissors;
-      const killer =
-        ev.team === 'player' ? playerTeam.getAthlete(ev.role) : opponentTeam[ev.role];
-      if (killer) {
-        killer.yaw = ev.team === 'player' ? Math.PI : 0;
-        killer.triggerAction(spec.animState, spec.duration, 0, 0);
+      const role = ev.role || 'killer';
+      const attacker =
+        ev.team === 'player' ? playerTeam.getAthlete(role) : opponentTeam[role];
+      if (attacker) {
+        attacker.yaw = ev.team === 'player' ? Math.PI : 0;
+        const animState =
+          ev.attackType === 'rolling' ? ANIM_STATES.ROLLING : ANIM_STATES.SCISSORS;
+        attacker.triggerAction(
+          animState,
+          (ev.animDuration ?? 0.9) * ANIM_DURATION_SCALE,
+          0,
+          0,
+          {
+            fromJump: ev.fromJump,
+            startProgress: ev.attackType === 'rolling' ? 0.18 : 0.22,
+            impactProgress: ev.impactRatio ?? 0.5,
+          }
+        );
       }
-
       if (isLiveMatch) {
-        if (ev.attackType === 'rolling') {
-          soundFX.playRollingWindup();
-        } else {
-          soundFX.playWhoosh(0.88);
-        }
+        soundFX.playWhoosh(ev.attackType === 'rolling' ? 0.85 : 0.65);
+      }
+      break;
+    }
+
+    case 'ATTACK_WHIFFED': {
+      const role = ev.role || 'killer';
+      const attacker =
+        ev.team === 'player' ? playerTeam.getAthlete(role) : opponentTeam[role];
+      if (attacker) {
+        attacker.yaw = ev.team === 'player' ? Math.PI : 0;
+        const animState =
+          ev.attackType === 'rolling' ? ANIM_STATES.ROLLING : ANIM_STATES.SCISSORS;
+        attacker.triggerAction(
+          animState,
+          (ev.animDuration ?? 0.65) * ANIM_DURATION_SCALE,
+          0,
+          0,
+          {
+            fromJump: ev.fromJump,
+            startProgress: 0.22,
+            impactProgress: ev.impactRatio ?? 0.5,
+          }
+        );
+      }
+      if (isLiveMatch) {
+        soundFX.playWhoosh(0.35);
+      }
+      if (ev.team === 'player') {
+        const msg =
+          ev.reason === 'TOO_LOW'
+            ? 'ボールが高すぎる！遅めに飛べ！'
+            : '跳びすぎた！早めに打て！';
+        hud.showCallout('WHIFF!', msg, '#f87171', 750);
       }
       break;
     }
@@ -1153,6 +1199,7 @@ function handleMatchEvent(ev) {
 
     case 'POINT_SCORED': {
       localState.queuedServeReceive = null;
+      localState.queuedAttackReceive = null;
       inputAdapter.setGestureMode('idle');
       hud.updateScoreboard(ev.snapshot);
       hud.setMode('idle');
@@ -1415,12 +1462,9 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
       attackerStats: killer.stats,
     });
 
-    if (
-      (snap.pendingAttack && snap.pendingAttack.team === 'player') ||
-      isAirborne
-    ) {
-      const homingRate = snap.pendingAttack ? 10 : 5.5;
-      const homing = 1 - Math.exp(-homingRate * dt);
+    // 変更前：if ((snap.pendingAttack && snap.pendingAttack.team === 'player') || isAirborne) { ... }
+    if (snap.pendingAttack && snap.pendingAttack.team === 'player') {
+      const homing = 1 - Math.exp(-5.0 * dt);
       killer.position.x = THREE.MathUtils.lerp(killer.position.x, sample.x, homing);
       killer.position.z = THREE.MathUtils.lerp(
         killer.position.z,

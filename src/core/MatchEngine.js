@@ -45,6 +45,22 @@ const REASON_PRESENTATION = Object.freeze({
   POINT: { title: 'POINT!', color: '#38bdf8' },
 });
 
+// 超次元アタック：スロー予備動作・インパクト同期・高さ一致判定の調整用
+const ATTACK_TIMING = Object.freeze({
+  // インパクトまでの発生時間（ボールは止まらないため、短いシザースほどクイック速攻に強い）
+  SCISSORS_IMPACT_TIME: 0.12,        // シザース：最速発生（クイックトス向き）
+  SCISSORS_FOLLOW_TIME: 0.56,        // 蹴り抜き後の見応え・着地尺
+  SCISSORS_IMPACT_RATIO: 0.48,       // モーション内のインパクト地点
+
+  ROLLING_IMPACT_TIME: 0.2,          // ローリング：少しタメが必要だが高威力（ロブトス向き）
+  ROLLING_FOLLOW_TIME: 0.68,
+  ROLLING_IMPACT_RATIO: 0.52,
+
+  // 高さ一致判定を引き締め（旧：0.42 / 0.88 / 1.45）
+  PERFECT_HEIGHT_DIFF: 0.33,         // ジャスト判定 (m)
+  GOOD_HEIGHT_DIFF: 0.66,            // グッド判定 (m)
+  WHIFF_HEIGHT_DIFF: 1.1,           // これ以上ズレたら空振り (m)
+});
 function normalize4Stats(rawStats) {
   const pow = rawStats?.POW ?? 65;
   const jmp = rawStats?.JMP ?? 65;
@@ -128,8 +144,8 @@ export class MatchEngine {
 
     return {
       tekong: { x: 0, z: sign * 4.75 },
-      killer: { x: sign * 1.55, z: sign * 2.55 },
-      feeder: { x: -sign * 1.55, z: sign * 2.55 },
+      killer: { x: sign * 1.55, z: sign * 3.3 },
+      feeder: { x: -sign * 1.55, z: sign * 4 },
     };
   }
 
@@ -297,9 +313,10 @@ export class MatchEngine {
     }
 
     // ラリー中
+    // ラリー中
     if (this.state === MATCH_STATES.RALLY) {
       if (!this.trajectory) return;
-      this.elapsed += dt;
+      this.elapsed += dt; // ボールは止めず常に等速で進める
       const sample = sampleTrajectory(this.trajectory, this.elapsed);
 
       // ジャンプ滞空タイマー更新（3タッチ目2段階アタック用）
@@ -316,7 +333,7 @@ export class MatchEngine {
         }
       }
 
-      // アタック予備動作完了 → 打点発射
+      // アタック予備動作完了（蹴り足が当たる瞬間）→ 打点発射
       if (this.pendingAttack) {
         this.pendingAttack.timer -= dt;
         if (this.pendingAttack.timer <= 0 || sample.landed || sample.y <= 0.65) {
@@ -880,6 +897,23 @@ export class MatchEngine {
    * - requireJump: true（プレイヤー操作）のときは、ジャンプ中のみ発動可能
    * - ジャンプ中発動は予備動作を短縮し、頂点タイミング一致度で timingQuality を算出
    */
+ _computeJumpReachHeight(jumpState, stats) {
+    if (!jumpState) return 1.35;
+    const progress = Math.max(0, Math.min(1, jumpState.elapsed / Math.max(jumpState.duration, 0.1)));
+    const arc = Math.pow(Math.sin(progress * Math.PI), 0.78);
+    const baseElev = arc * 0.92;
+    const jmp = Math.max(30, Math.min(100, stats?.JMP ?? 65));
+    const liftBonus = Math.max(-0.08, Math.min(0.36, ((jmp - 58) / 42) * 0.34));
+    const liftRatio = Math.max(0, Math.min(1.25, baseElev / 0.85));
+    const totalElev = Math.max(0, baseElev + liftBonus * liftRatio);
+    return 1.35 + totalElev * 2.55;
+  }
+
+  /**
+   * 3タッチ目・アタック発動（SCISSORS / ROLLING）
+   * - キャラのジャンプ到達高さとボールの高さの差で判定（ズレすぎると空振り）
+   * - ボールは止めず、インパクトまでの短い発生時間で発射同期
+   */
   _handleAttack(command, actors) {
     if (this.state !== MATCH_STATES.RALLY || !this.trajectory || this.pendingAttack) return false;
 
@@ -912,43 +946,81 @@ export class MatchEngine {
       return false;
     }
 
-    // 空中ジャンプからの派生タイミング評価（FLXで判定幅拡大）
+    const impactTime =
+      attackType === 'rolling'
+        ? ATTACK_TIMING.ROLLING_IMPACT_TIME
+        : ATTACK_TIMING.SCISSORS_IMPACT_TIME;
+    const followTime =
+      attackType === 'rolling'
+        ? ATTACK_TIMING.ROLLING_FOLLOW_TIME
+        : ATTACK_TIMING.SCISSORS_FOLLOW_TIME;
+    const impactRatio =
+      attackType === 'rolling'
+        ? ATTACK_TIMING.ROLLING_IMPACT_RATIO
+        : ATTACK_TIMING.SCISSORS_IMPACT_RATIO;
+
+    // キャラの到達高さとボールの現在高さを比較して打点・精度を判定
     let timingQuality = 0.85;
     let timingGrade = 'GOOD';
+    let effectiveStrikeY = sample.y;
+
     if (isAirborne) {
       const flxScale = getFlxWindowScale(attackerStats);
-      const jumpProgress = this.pendingJump.elapsed / Math.max(this.pendingJump.duration, 0.1);
-      const peakDiff = Math.abs(jumpProgress - 0.48); // ジャンプ頂点付近がベスト
-      if (peakDiff <= 0.18 * flxScale) {
+      const actorReachY =
+        actors?.[team]?.[attackerRole]?.strikeHeight ??
+        this._computeJumpReachHeight(this.pendingJump, attackerStats);
+
+      const heightDiff = Math.abs(sample.y - actorReachY);
+      const whiffLimit = ATTACK_TIMING.WHIFF_HEIGHT_DIFF * flxScale;
+
+      // 高さが合っていない場合は空振り（ボールはそのまま落ちる）
+      if (!command.force && heightDiff > whiffLimit) {
+        this.pendingJump = null;
+        this._emit({
+          type: 'ATTACK_WHIFFED',
+          team,
+          role: attackerRole,
+          attackType,
+          fromJump: true,
+          impactDuration: impactTime,
+          followDuration: followTime * 0.75,
+          impactRatio,
+          ballY: sample.y,
+          reachY: actorReachY,
+          reason: sample.y > actorReachY ? 'TOO_LOW' : 'TOO_HIGH',
+        });
+        return false;
+      }
+
+      if (heightDiff <= ATTACK_TIMING.PERFECT_HEIGHT_DIFF * flxScale) {
         timingQuality = 1.0;
         timingGrade = 'PERFECT';
-      } else if (peakDiff <= 0.34 * flxScale) {
-        timingQuality = 0.88;
+      } else if (heightDiff <= ATTACK_TIMING.GOOD_HEIGHT_DIFF * flxScale) {
+        timingQuality = 0.86;
         timingGrade = 'GOOD';
       } else {
-        timingQuality = 0.72;
+        timingQuality = 0.66;
         timingGrade = 'NORMAL';
       }
+
+      // キャラの到達高さが上限になる（タイミングよく飛ばないと高打点が出ない）
+      effectiveStrikeY = Math.max(1.25, Math.min(sample.y, actorReachY + 0.18));
       this.pendingJump = null;
     }
 
-    const impactDelayMap = isAirborne
-      ? { scissors: 0.16, rolling: 0.2 }
-      : { scissors: 0.36, rolling: 0.4 };
-    const impactDelay = command.immediate ? 0 : (impactDelayMap[attackType] ?? 0.2);
+    const impactDelay = command.immediate ? 0 : impactTime;
 
     this.pendingAttack = {
       team,
       role: attackerRole,
       attackType,
       aimX: Math.max(-1, Math.min(1, command.aimX ?? 0)),
+      aimZ: Math.max(-1, Math.min(1, command.aimZ ?? 0)),
       timer: impactDelay,
-      lockedHeight: sample.y,
+      lockedHeight: effectiveStrikeY,
       touchCount: nextTouchCount,
       timingQuality,
       timingGrade,
-      aimX: Math.max(-1, Math.min(1, command.aimX ?? 0)),
-      aimZ: Math.max(-1, Math.min(1, command.aimZ ?? 0)), // 追加
       fromJump: isAirborne,
       intentionalOutBias: command.intentionalOutBias || 0,
     };
@@ -962,6 +1034,9 @@ export class MatchEngine {
       timingGrade,
       ballPos: { x: sample.x, y: sample.y, z: sample.z },
       impactDelay,
+      impactDuration: impactTime,
+      followDuration: followTime,
+      impactRatio,
     });
 
     if (impactDelay <= 0) {
@@ -982,21 +1057,22 @@ export class MatchEngine {
       actors?.[team]?.[attackerRole]?.stats || { POW: 72, JMP: 72, SPD: 65, FLX: 65 }
     );
 
-    const strikeY = Math.max(1.35, sample.y, pending.lockedHeight * 0.94);
+    // 実際に動いているボールの高さと、ジャンプ到達上限の低い方を打点にする
+    const strikeY = Math.max(1.25, Math.min(sample.y, pending.lockedHeight));
     const origin = {
       x: sample.x,
       y: strikeY,
       z: sideSign * Math.max(0.46, Math.abs(sample.z)),
     };
 
-    // _launchPendingAttack() 内 createAttackTrajectory 呼び出し
-let traj = createAttackTrajectory(pending.attackType, origin, {
-  aimX: pending.aimX,
-  aimZ: pending.aimZ ?? 0, // 追加
-  timingQuality: pending.timingQuality ?? 0.85,
-  targetSide,
-  attackerStats: killerStats,
-});
+    let traj = createAttackTrajectory(pending.attackType, origin, {
+      aimX: pending.aimX,
+      aimZ: pending.aimZ ?? 0,
+      timingQuality: pending.timingQuality ?? 0.85,
+      targetSide,
+      attackerStats: killerStats,
+    });
+
     if (pending.intentionalOutBias !== 0) {
       const targetSign = targetSide === 'opponent' ? -1 : 1;
       const outTarget = {

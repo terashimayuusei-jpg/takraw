@@ -182,6 +182,15 @@ export class Athlete {
     return Math.max(0, baseElev + this.getJumpLiftBonus() * liftRatio);
   }
 
+  /**
+   * 現在のジャンプ高度におけるアタック蹴り足の到達高さ (m)
+   */
+  getAttackStrikeHeight() {
+    const elev = this.getTotalJumpElevation();
+    // 地上基準 1.35m + 跳躍高度に連動して最大約 4.1〜4.5m まで届く超次元スケール
+    return 1.35 + elev * 2.55;
+  }
+
   /* ========================================================================
    * 配置・アクション起動・移動更新
    * ======================================================================== */
@@ -194,15 +203,38 @@ export class Athlete {
     this._syncTransform();
   }
 
-  triggerAction(state, duration = 0.55, moveX = 0, moveZ = 0) {
+  triggerAction(state, duration = 0.55, moveX = 0, moveZ = 0, options = {}) {
+    const isAirAttack =
+      Boolean(options.fromJump) &&
+      (state === ANIM_STATES.SCISSORS || state === ANIM_STATES.ROLLING);
+
+    const carryElev = isAirAttack ? Math.max(0.35, this.getTotalJumpElevation()) : 0;
+    const impactDuration = options.impactDuration ?? null;
+    const followDuration = options.followDuration ?? null;
+    const totalDuration =
+      impactDuration != null && followDuration != null
+        ? impactDuration + followDuration
+        : Math.max(0.12, duration);
+
     this.action = {
       state,
-      duration: Math.max(0.12, duration),
+      duration: Math.max(0.12, totalDuration),
       elapsed: 0,
       moveX,
       moveZ,
+      fromJump: isAirAttack,
+      startElev: carryElev,
+      startProgress: isAirAttack ? THREE.MathUtils.clamp(options.startProgress ?? 0.24, 0, 0.5) : 0,
+      impactProgress: THREE.MathUtils.clamp(options.impactProgress ?? 0.5, 0.2, 0.85),
+      impactDuration,
+      followDuration,
     };
-    if (state !== ANIM_STATES.JUMP) {
+
+    if (state === ANIM_STATES.JUMP) {
+      // JUMP 開始時はそのまま
+    } else if (isAirAttack) {
+      this._customJumpElev = carryElev;
+    } else {
       this._customJumpElev = 0;
     }
   }
@@ -292,21 +324,53 @@ export class Athlete {
 
     this.velocity.multiplyScalar(Math.exp(-8 * dt));
 
-    if (act.state === ANIM_STATES.JUMP) {
-      // アタック用2段階ジャンプ：滑らかな滞空カーブ（頂点でわずかに滞留するハングタイム演出）
+    if (act.state === ANIM_STATES.JUMP && ANIM_STATES.JUMP != null) {
+      // アタック用ジャンプ：頂点でわずかに滞留するカーブ
       const arc = Math.pow(Math.sin(progress * Math.PI), 0.78);
       this._customJumpElev = arc * 0.92;
-      // モデルが専用 Jump ステートを持たない場合でも崩れないよう、予備跳躍ポーズへフォールバック可能にする
       const hasJumpPose =
-        typeof this.model?.hasAnimation === 'function' ? this.model.hasAnimation(ANIM_STATES.JUMP) : false;
+        typeof this.model?.hasAnimation === 'function'
+          ? this.model.hasAnimation(ANIM_STATES.JUMP)
+          : false;
       if (hasJumpPose) {
         this.model.setAnimation(ANIM_STATES.JUMP, progress);
       } else {
-        // SCISSORS 予備跳躍フェーズ（0.08〜0.34）を滞空ポーズとして適用し、モデル側のリフト重複を打ち消す
         const poseP = 0.08 + Math.sin(progress * Math.PI) * 0.24;
         this.model.setAnimation(ANIM_STATES.SCISSORS, poseP);
       }
+    } else if (act.fromJump) {
+      let animP;
+      if (act.impactDuration != null && act.followDuration != null) {
+        if (act.elapsed <= act.impactDuration) {
+          // インパクト前：素早く蹴り足まで振り抜く（ボールは止まらない）
+          const t = THREE.MathUtils.clamp(act.elapsed / Math.max(act.impactDuration, 0.01), 0, 1);
+          animP = act.startProgress + (act.impactProgress - act.startProgress) * t;
+          this._customJumpElev = act.startElev + Math.sin(t * Math.PI * 0.5) * 0.1;
+        } else {
+          // インパクト後：回転の余韻を見せながら滑らかに着地
+          const fallT = THREE.MathUtils.clamp(
+            (act.elapsed - act.impactDuration) / Math.max(act.followDuration, 0.01),
+            0,
+            1
+          );
+          animP = act.impactProgress + (1 - act.impactProgress) * fallT;
+          this._customJumpElev = act.startElev * Math.pow(1 - fallT, 1.35);
+        }
+      } else {
+        const imp = act.impactProgress;
+        if (progress <= imp) {
+          const t = progress / Math.max(imp, 0.01);
+          this._customJumpElev = act.startElev + Math.sin(t * Math.PI * 0.85) * 0.12;
+        } else {
+          const fallT = (progress - imp) / Math.max(1 - imp, 0.01);
+          this._customJumpElev = act.startElev * Math.pow(1 - fallT, 1.45);
+        }
+        animP = act.startProgress + (1 - act.startProgress) * progress;
+      }
+
+      this.model.setAnimation(act.state, animP);
     } else {
+      // サーブ・トス・レシーブ・ブロック・地上アタックなど通常アクション
       this._customJumpElev = 0;
       this.model.setAnimation(act.state, progress);
     }
@@ -361,14 +425,15 @@ export class Athlete {
 
   _syncTransform() {
     const modelElev = this.model ? this.model.getJumpElevation() : 0;
-    const isCustomJump = this.action && this.action.state === ANIM_STATES.JUMP;
+    const usesCustomElev =
+      this.action && (this.action.state === ANIM_STATES.JUMP || this.action.fromJump);
 
     let extraY = 0;
-    if (isCustomJump) {
-      // モデル自身の垂直オフセット分を差し引き、純粋に _customJumpElev + JMPボーナス で滑らかに浮かせる
+    if (usesCustomElev) {
       const liftRatio = THREE.MathUtils.clamp(this._customJumpElev / 0.8, 0, 1.25);
       const targetElev = Math.max(0, this._customJumpElev + this.getJumpLiftBonus() * liftRatio);
-      extraY = Math.max(0, targetElev - modelElev);
+      // モデル側の独自上下動を差し引いて、完全に _customJumpElev ベースで空中維持する
+      extraY = targetElev - modelElev;
     } else {
       const liftRatio = THREE.MathUtils.clamp(modelElev / 0.8, 0, 1.25);
       extraY = Math.max(0, this.getJumpLiftBonus() * liftRatio);
