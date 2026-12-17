@@ -295,6 +295,14 @@ export class MenuFlow {
         killer: pickDefault('killer'),
       },
       statUpgrades: {},
+      customUniform: {
+        enabled: false,
+        jerseyColor: '#1d4ed8',
+        jerseyTrimColor: '#f8fafc',
+        shortsColor: '#0f172a',
+        sockColor: '#f1f5f9',
+        shoeColor: '#f8fafc',
+      },
       records: { wins: 0, losses: 0 },
     };
   }
@@ -362,6 +370,12 @@ export class MenuFlow {
         unlockedCharacterIds: validUnlocked,
         lineup,
         statUpgrades,
+        customUniform: {
+          ...fallback.customUniform,
+          ...(parsed.customUniform && typeof parsed.customUniform === 'object'
+            ? parsed.customUniform
+            : {}),
+        },
         records: {
           wins: Math.max(0, Number(parsed.records?.wins) || 0),
           losses: Math.max(0, Number(parsed.records?.losses) || 0),
@@ -431,6 +445,7 @@ export class MenuFlow {
   }
 
   getActiveLineupCharacters() {
+    const cu = this.saveData.customUniform;
     const result = {};
     for (const role of ROLES) {
       const id = this.saveData.lineup[role];
@@ -438,6 +453,19 @@ export class MenuFlow {
       if (base) {
         result[role] = {
           ...base,
+          appearance: {
+            ...base.appearance,
+            ...(cu?.enabled
+              ? {
+                  jerseyColor: cu.jerseyColor,
+                  jerseyTrimColor: cu.jerseyTrimColor,
+                  shortsColor: cu.shortsColor,
+                  sockColor: cu.sockColor,
+                  shoeColor: cu.shoeColor,
+                  shoeAccentColor: cu.jerseyTrimColor,
+                }
+              : {}),
+          },
           stats: this.getCharacterEffectiveStats(id),
         };
       }
@@ -733,6 +761,94 @@ export class MenuFlow {
     this.modalEl.querySelector('[data-action="close"]').onclick = () => {
       this.modalEl.classList.add('is-hidden');
     };
+  }
+
+  _showUniformModal() {
+    const cu = this.saveData.customUniform;
+
+    const renderModal = () => {
+      const fields = [
+        { key: 'jerseyColor', label: '上ユニフォーム' },
+        { key: 'jerseyTrimColor', label: '胸ライン・襟（上と同色で非表示風）' },
+        { key: 'shortsColor', label: '下ユニフォーム（パンツ）' },
+        { key: 'sockColor', label: '靴下' },
+        { key: 'shoeColor', label: '靴' },
+      ];
+
+      this.modalEl.innerHTML = `
+        <div class="st-modal-card st-controls-card">
+          <div class="st-modal-kicker" style="color:#C6F91F">TEAM KIT CUSTOMIZER</div>
+          <div class="st-modal-title">ユニフォームカラー変更</div>
+
+          <label class="st-kit-toggle">
+            <input type="checkbox" data-kit-enabled ${cu.enabled ? 'checked' : ''} />
+            <span>カスタムユニフォームをチーム全員に適用する</span>
+          </label>
+
+          <div class="st-kit-grid ${cu.enabled ? '' : 'is-disabled'}">
+            ${fields
+              .map(
+                (f) => `
+              <label class="st-kit-row">
+                <span>${f.label}</span>
+                <span class="st-kit-input-wrap">
+                  <code>${cu[f.key].toUpperCase()}</code>
+                  <input type="color" data-kit-color="${f.key}" value="${cu[f.key]}" ${cu.enabled ? '' : 'disabled'} />
+                </span>
+              </label>
+            `
+              )
+              .join('')}
+          </div>
+
+          <div class="st-modal-actions">
+            <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="reset-kit">初期色</button>
+            <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="close">OK</button>
+          </div>
+        </div>
+      `;
+
+      const applyAndSync = () => {
+        this._persistSave();
+        if (this.onLineupChanged) {
+          this.onLineupChanged(this.getActiveLineupCharacters());
+        }
+      };
+
+      this.modalEl.querySelector('[data-kit-enabled]').onchange = (e) => {
+        cu.enabled = e.target.checked;
+        applyAndSync();
+        renderModal();
+      };
+
+      this.modalEl.querySelectorAll('[data-kit-color]').forEach((input) => {
+        input.oninput = (e) => {
+          const key = e.target.dataset.kitColor;
+          cu[key] = e.target.value;
+          e.target.previousElementSibling.textContent = e.target.value.toUpperCase();
+          applyAndSync();
+        };
+      });
+
+      this.modalEl.querySelector('[data-action="reset-kit"]').onclick = () => {
+        Object.assign(cu, {
+          jerseyColor: '#1d4ed8',
+          jerseyTrimColor: '#f8fafc',
+          shortsColor: '#0f172a',
+          sockColor: '#f1f5f9',
+          shoeColor: '#f8fafc',
+        });
+        applyAndSync();
+        renderModal();
+      };
+
+      this.modalEl.querySelector('[data-action="close"]').onclick = () => {
+        this.modalEl.classList.add('is-hidden');
+      };
+    };
+
+    this.modalEl.classList.remove('is-hidden');
+    renderModal();
   }
 
   _renderCurrentScreen() {
@@ -1218,6 +1334,9 @@ export class MenuFlow {
               <strong>${this.saveData.exp.toLocaleString()}</strong>
               ${hasPending ? `<em class="st-exp-delta">→ ${remainingExp.toLocaleString()}</em>` : ''}
             </div>
+            <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="open-uniform">
+              UNIFORM
+            </button>
             <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="go-tour">
               WORLD TOUR ${svgArrowRight(13)}
             </button>
@@ -1309,6 +1428,10 @@ export class MenuFlow {
         this._renderTeamScreen();
       };
     });
+
+    this.overlayEl.querySelector('[data-action="open-uniform"]').onclick = () => {
+      this._showUniformModal();
+    };
 
     this.overlayEl.querySelectorAll('.st-roster-item:not([disabled])').forEach((btn) => {
       btn.onclick = () => {
@@ -2778,6 +2901,50 @@ export class MenuFlow {
       }
       #st-menu-toast.is-visible { opacity: 1; transform: translateX(0); }
       .st-toast-bar { width: 4px; height: 16px; display: block; }
+
+      .st-kit-toggle {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin: 8px 0 10px;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .st-kit-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 14px;
+      }
+      .st-kit-grid.is-disabled { opacity: 0.45; }
+      .st-kit-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 10px;
+        background: var(--st-panel-2);
+        border: 1px solid var(--st-line);
+        font-size: 12px;
+      }
+      .st-kit-input-wrap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .st-kit-input-wrap code {
+        font-family: var(--st-font-display);
+        font-size: 12px;
+        color: var(--st-muted);
+      }
+      .st-kit-input-wrap input[type="color"] {
+        width: 34px;
+        height: 24px;
+        border: 1px solid var(--st-line-strong);
+        background: none;
+        padding: 0;
+        cursor: pointer;
+      }
 
       @media (max-height: 430px) {
         .st-title-rail { gap: 10px; }
