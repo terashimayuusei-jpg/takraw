@@ -1,11 +1,11 @@
 /**
- * スマホ横画面（16:9）最適化 スポーツメニューUI・編成＆EXP育成・localStorage永続セーブ管理
+ * SEPAK TAKRAW 3D — Broadcast-Grade Sports Menu Flow & Persistent Save Manager
  *
  * 画面構成:
- *  - title  : タイトル画面（WORLD TOUR / TEAM & TRAINING / ONLINE MATCH[Step 12] / セーブ初期化）
- *  - tour   : ワールドツアー選択画面（6カ国カード、ロック状態、特徴タグ、戦術ヒント）
- *  - team   : チーム編成＆レベリング画面（3ロール入替、EXP消費ステータス強化＋リアルタイムプレビュー）
- *  - result : 試合リザルト画面（勝敗・スタッツ・EXP獲得・ステージ/選手解放・再戦/次へ/メニューへ）
+ *  - title  : 3Dライブ背景を活かす左レール型タイトル＋中継ティッカー
+ *  - tour   : 6カ国ワールドツアー（各国SVGフラッグ・攻略スカウティング・3選手比較）
+ *  - team   : タップ式ハーフコート戦術図＋リアルタイムSVG5角形レーダーチャート育成
+ *  - result : スポーツ中継フルタイム・スコアボード＆EXP精算画面
  */
 
 const SAVE_STORAGE_KEY = 'sepak_takraw_3d_save_v1';
@@ -15,20 +15,221 @@ const MAX_STAT_VALUE = 99;
 const INITIAL_BONUS_EXP = 150;
 
 const ROLE_META = Object.freeze({
-  tekong: { label: 'TEKONG', ja: 'サーバー / 後衛', color: '#38bdf8' },
-  feeder: { label: 'FEEDER', ja: 'トサー / 司令塔', color: '#fbbf24' },
-  killer: { label: 'KILLER', ja: 'アタッカー / ブロック', color: '#f43f5e' },
+  tekong: { label: 'TEKONG', short: 'TK', ja: 'サーバー / 後衛', color: '#E8B931' },
+  feeder: { label: 'FEEDER', short: 'FD', ja: 'トサー / 司令塔', color: '#38D9A9' },
+  killer: { label: 'KILLER', short: 'KL', ja: 'アタッカー / ブロック', color: '#FF4D4F' },
 });
 
 const STAT_META = Object.freeze({
-  POW: { label: 'POW', desc: '球速・ブロック突破', color: '#f43f5e' },
-  JMP: { label: 'JMP', desc: '最高打点・ブロック高', color: '#a855f7' },
-  SPD: { label: 'SPD', desc: '移動・ブロック寄せ', color: '#38bdf8' },
-  TEC: { label: 'TEC', desc: 'トス精度・レシーブ', color: '#10b981' },
-  SRV: { label: 'SRV', desc: 'サーブ球速・変化量', color: '#f59e0b' },
+  POW: { label: 'POW', desc: '球速・ブロック突破', color: '#FF4D4F' },
+  JMP: { label: 'JMP', desc: '最高打点・ブロック高', color: '#E8B931' },
+  SPD: { label: 'SPD', desc: '移動・ブロック寄せ', color: '#38D9A9' },
+  TEC: { label: 'TEC', desc: 'トス精度・レシーブ', color: '#60A5FA' },
+  SRV: { label: 'SRV', desc: 'サーブ球速・変化量', color: '#F59E0B' },
 });
 
 const STAGE_BASE_EXP = Object.freeze([180, 280, 380, 500, 640, 850]);
+
+/* ============================================================================
+ * カスタムSVGアセット群（絵文字ゼロ・高精細ベクター統一）
+ * ============================================================================ */
+
+function toCssColor(val, fallback = '#2A2F3A') {
+  if (typeof val === 'string' && val.trim()) return val;
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return `#${Math.max(0, Math.min(0xffffff, Math.floor(val))).toString(16).padStart(6, '0')}`;
+  }
+  return fallback;
+}
+
+function svgTakrawEmblem(size = 28) {
+  return `
+    <svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+      <circle cx="20" cy="20" r="17" stroke="currentColor" stroke-width="2.2"/>
+      <ellipse cx="20" cy="20" rx="17" ry="6.8" stroke="currentColor" stroke-width="1.6"/>
+      <ellipse cx="20" cy="20" rx="17" ry="6.8" transform="rotate(60 20 20)" stroke="currentColor" stroke-width="1.6"/>
+      <ellipse cx="20" cy="20" rx="17" ry="6.8" transform="rotate(120 20 20)" stroke="currentColor" stroke-width="1.6"/>
+      <circle cx="20" cy="20" r="3.4" fill="currentColor"/>
+    </svg>
+  `;
+}
+
+function svgLock(size = 13) {
+  return `
+    <svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="3" y="7" width="10" height="7.5" rx="1.2" stroke="currentColor" stroke-width="1.6"/>
+      <path d="M5.2 7V5a2.8 2.8 0 0 1 5.6 0v2" stroke="currentColor" stroke-width="1.6"/>
+    </svg>
+  `;
+}
+
+function svgCheck(size = 12) {
+  return `
+    <svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3 8.5L6.4 11.8L13.2 4.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="square"/>
+    </svg>
+  `;
+}
+
+function svgArrowRight(size = 15) {
+  return `
+    <svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M2.5 8H13M9 3.5L13.5 8L9 12.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="square"/>
+    </svg>
+  `;
+}
+
+function svgArrowLeft(size = 14) {
+  return `
+    <svg width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M13.5 8H3M7 3.5L2.5 8L7 12.5" stroke="currentColor" stroke-width="1.9" stroke-linecap="square"/>
+    </svg>
+  `;
+}
+
+function svgCrown(size = 15) {
+  return `
+    <svg width="${size}" height="${size}" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d="M2.5 14.5L4 6.5L8.2 10L10 4.5L11.8 10L16 6.5L17.5 14.5H2.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="miter"/>
+      <path d="M3 16.8H17" stroke="currentColor" stroke-width="1.7"/>
+    </svg>
+  `;
+}
+
+function svgFlag(countryCode, accentColor, trimColor) {
+  const code = String(countryCode || '').toUpperCase();
+  const accent = toCssColor(accentColor, '#E8B931');
+  const trim = toCssColor(trimColor, '#F4F3EE');
+
+  if (code === 'JPN' || code === 'JP') {
+    return `
+      <svg class="st-flag-svg" viewBox="0 0 36 24" aria-hidden="true">
+        <rect width="36" height="24" fill="#F4F3EE"/>
+        <circle cx="18" cy="12" r="6.4" fill="#BC002D"/>
+      </svg>`;
+  }
+  if (code === 'IDN' || code === 'INA' || code === 'ID') {
+    return `
+      <svg class="st-flag-svg" viewBox="0 0 36 24" aria-hidden="true">
+        <rect width="36" height="12" fill="#CE1126"/>
+        <rect y="12" width="36" height="12" fill="#F4F3EE"/>
+      </svg>`;
+  }
+  if (code === 'KOR' || code === 'KR') {
+    return `
+      <svg class="st-flag-svg" viewBox="0 0 36 24" aria-hidden="true">
+        <rect width="36" height="24" fill="#F4F3EE"/>
+        <path d="M18 6.5A5.5 5.5 0 0 1 23.5 12H12.5A5.5 5.5 0 0 1 18 6.5Z" fill="#CD2E3A"/>
+        <path d="M18 17.5A5.5 5.5 0 0 1 12.5 12H23.5A5.5 5.5 0 0 1 18 17.5Z" fill="#0047A0"/>
+        <path d="M6 5L10 9M6 19L10 15M30 5L26 9M30 19L26 15" stroke="#111827" stroke-width="1.6"/>
+      </svg>`;
+  }
+  if (code === 'MYS' || code === 'MAS' || code === 'MY') {
+    return `
+      <svg class="st-flag-svg" viewBox="0 0 36 24" aria-hidden="true">
+        <rect width="36" height="24" fill="#F4F3EE"/>
+        <rect y="0" width="36" height="3.4" fill="#CC0001"/>
+        <rect y="6.8" width="36" height="3.4" fill="#CC0001"/>
+        <rect y="13.6" width="36" height="3.4" fill="#CC0001"/>
+        <rect y="20.4" width="36" height="3.6" fill="#CC0001"/>
+        <rect width="17" height="13.6" fill="#010066"/>
+        <circle cx="7.4" cy="6.8" r="3.8" fill="#FFCC00"/>
+        <circle cx="8.9" cy="6.8" r="3.1" fill="#010066"/>
+        <circle cx="12.2" cy="6.8" r="1.5" fill="#FFCC00"/>
+      </svg>`;
+  }
+  if (code === 'THA' || code === 'TH') {
+    return `
+      <svg class="st-flag-svg" viewBox="0 0 36 24" aria-hidden="true">
+        <rect width="36" height="24" fill="#A51931"/>
+        <rect y="4" width="36" height="16" fill="#F4F3EE"/>
+        <rect y="8" width="36" height="8" fill="#2D2A4A"/>
+      </svg>`;
+  }
+  // ローカル大会・その他国向けジオメトリック・クレスト
+  return `
+    <svg class="st-flag-svg" viewBox="0 0 36 24" aria-hidden="true">
+      <rect width="36" height="24" fill="#141820"/>
+      <polygon points="0,24 14,0 24,0 10,24" fill="${accent}"/>
+      <polygon points="22,24 36,0 36,10 28,24" fill="${trim}" opacity="0.85"/>
+    </svg>`;
+}
+
+function svgRadarChart(currentStats, previewStats, hasPending) {
+  const cx = 110;
+  const cy = 96;
+  const radius = 64;
+
+  const getPoint = (idx, ratio) => {
+    const angle = ((-90 + idx * 72) * Math.PI) / 180;
+    return [
+      +(cx + Math.cos(angle) * radius * ratio).toFixed(1),
+      +(cy + Math.sin(angle) * radius * ratio).toFixed(1),
+    ];
+  };
+
+  const toPoly = (vals) =>
+    STAT_KEYS.map((k, i) => {
+      const ratio = Math.max(0.15, Math.min(1, (vals[k] || 50) / 99));
+      return getPoint(i, ratio).join(',');
+    }).join(' ');
+
+  const gridPolys = [0.25, 0.5, 0.75, 1.0]
+    .map((r) => {
+      const pts = STAT_KEYS.map((_, i) => getPoint(i, r).join(',')).join(' ');
+      return `<polygon points="${pts}" fill="none" stroke="rgba(244,243,238,${r === 1 ? '0.26' : '0.11'})" stroke-width="1"/>`;
+    })
+    .join('');
+
+  const axes = STAT_KEYS.map((_, i) => {
+    const [x, y] = getPoint(i, 1);
+    return `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="rgba(244,243,238,0.12)" stroke-width="1"/>`;
+  }).join('');
+
+  const curPts = toPoly(currentStats);
+  const prevPts = toPoly(previewStats);
+
+  const curDots = STAT_KEYS.map((k, i) => {
+    const [x, y] = getPoint(i, Math.max(0.15, Math.min(1, (currentStats[k] || 50) / 99)));
+    return `<circle cx="${x}" cy="${y}" r="2.7" fill="#E8B931"/>`;
+  }).join('');
+
+  const previewDots = hasPending
+    ? STAT_KEYS.map((k, i) => {
+        if ((previewStats[k] || 0) <= (currentStats[k] || 0)) return '';
+        const [x, y] = getPoint(i, Math.max(0.15, Math.min(1, (previewStats[k] || 50) / 99)));
+        return `<circle cx="${x}" cy="${y}" r="3.4" fill="#C6F91F" stroke="#090B0E" stroke-width="1.2"/>`;
+      }).join('')
+    : '';
+
+  const labels = STAT_KEYS.map((k, i) => {
+    const [lx, ly] = getPoint(i, 1.26);
+    const val = previewStats[k];
+    const diff = val - currentStats[k];
+    return `
+      <g class="st-radar-label">
+        <text x="${lx}" y="${ly - 2}" text-anchor="middle" fill="rgba(244,243,238,0.68)" font-size="9.5" font-weight="800" letter-spacing="0.08em">${k}</text>
+        <text x="${lx}" y="${ly + 9}" text-anchor="middle" fill="${diff > 0 ? '#C6F91F' : '#F4F3EE'}" font-size="11.5" font-weight="800">${val}</text>
+      </g>
+    `;
+  }).join('');
+
+  return `
+    <svg class="st-radar-svg" viewBox="0 0 220 192" aria-label="選手能力レーダーチャート">
+      ${gridPolys}
+      ${axes}
+      ${
+        hasPending
+          ? `<polygon class="st-radar-poly" points="${prevPts}" fill="rgba(198,249,31,0.22)" stroke="#C6F91F" stroke-width="2" stroke-linejoin="miter"/>`
+          : ''
+      }
+      <polygon class="st-radar-poly" points="${curPts}" fill="rgba(232,185,49,0.26)" stroke="#E8B931" stroke-width="2" stroke-linejoin="miter"/>
+      ${curDots}
+      ${previewDots}
+      ${labels}
+    </svg>
+  `;
+}
 
 export class MenuFlow {
   /**
@@ -59,7 +260,7 @@ export class MenuFlow {
     this.onScreenChanged = onScreenChanged;
 
     this.saveData = this._loadSave();
-    this.currentScreen = 'title'; // 'title' | 'tour' | 'team' | 'result' | null (試合中)
+    this.currentScreen = 'title';
     this.selectedStageIndex = Math.min(
       this.saveData.highestUnlockedStageIndex,
       Math.max(0, this.stages.length - 1)
@@ -103,7 +304,7 @@ export class MenuFlow {
         feeder: pickDefault('feeder'),
         killer: pickDefault('killer'),
       },
-      statUpgrades: {}, // { [charId]: { POW, JMP, SPD, TEC, SRV } }
+      statUpgrades: {},
       records: { wins: 0, losses: 0 },
     };
   }
@@ -182,7 +383,7 @@ export class MenuFlow {
     try {
       window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(this.saveData));
     } catch {
-      // プライベートブラウズ等でストレージ書込不可の場合は無視
+      // ignore storage quota / private mode errors
     }
   }
 
@@ -200,11 +401,11 @@ export class MenuFlow {
       this.onLineupChanged(this.getActiveLineupCharacters());
     }
     this._renderCurrentScreen();
-    this.showToast('セーブデータを初期化しました', '#f87171');
+    this.showToast('SAVE DATA RESET COMPLETE', '#FF4D4F');
   }
 
   /* ========================================================================
-   * ステータス計算・EXPコスト計算・編成取得API
+   * ステータス・EXPコスト計算・編成取得API
    * ======================================================================== */
 
   getUpgradeCostForSinglePoint(currentStatValue) {
@@ -224,9 +425,6 @@ export class MenuFlow {
     return out;
   }
 
-  /**
-   * 現在のプレビュー強化（pendingDeltas）に必要な合計EXPを算出
-   */
   getPendingUpgradeCost(charId) {
     const currentStats = this.getCharacterEffectiveStats(charId);
     let total = 0;
@@ -239,9 +437,6 @@ export class MenuFlow {
     return total;
   }
 
-  /**
-   * 現在の3ポジション編成（強化後ステータス込み）を返す
-   */
   getActiveLineupCharacters() {
     const result = {};
     for (const role of ROLES) {
@@ -257,6 +452,17 @@ export class MenuFlow {
     return result;
   }
 
+  getTeamAverageOvr() {
+    let sum = 0;
+    let count = 0;
+    for (const role of ROLES) {
+      const eff = this.getCharacterEffectiveStats(this.saveData.lineup[role]);
+      sum += (eff.POW + eff.JMP + eff.SPD + eff.TEC + eff.SRV) / 5;
+      count += 1;
+    }
+    return count ? Math.round(sum / count) : 65;
+  }
+
   getStageByIndex(index) {
     return this.stages[index] || this.stages[0] || null;
   }
@@ -265,10 +471,6 @@ export class MenuFlow {
    * 試合結果記録（EXP付与・次ステージ解放・選手解放・リザルト表示）
    * ======================================================================== */
 
-  /**
-   * 試合終了時に main.js から呼び出し、報酬処理・永続保存・リザルト画面表示を一括実行
-   * @param {{ stage: Object, snapshot: Object }} params
-   */
   recordAndShowMatchResult({ stage, snapshot }) {
     const isWin = snapshot.matchWinner === 'player';
     const stageIdx = Math.max(
@@ -312,7 +514,6 @@ export class MenuFlow {
         firstClearBonus = 100 * (stage.difficulty || 1);
       }
 
-      // 次ステージ解放
       if (
         stageIdx + 1 < this.stages.length &&
         this.saveData.highestUnlockedStageIndex < stageIdx + 1
@@ -321,7 +522,6 @@ export class MenuFlow {
         newlyUnlockedStage = this.stages[stageIdx + 1];
       }
 
-      // 対応選手解放
       if (
         stage.unlockCharacterId &&
         this.charMap.has(stage.unlockCharacterId) &&
@@ -362,8 +562,7 @@ export class MenuFlow {
       },
       newlyUnlockedStage,
       newlyUnlockedChar,
-      isAllCleared:
-        isWin && stageIdx === this.stages.length - 1,
+      isAllCleared: isWin && stageIdx === this.stages.length - 1,
     };
 
     this.showScreen('result');
@@ -379,9 +578,11 @@ export class MenuFlow {
 
     if (screenName === null) {
       this.overlayEl.classList.add('is-hidden');
+      this.overlayEl.dataset.screen = '';
       this.inMatchMenuBtn.classList.remove('is-hidden');
     } else {
       this.overlayEl.classList.remove('is-hidden');
+      this.overlayEl.dataset.screen = screenName;
       this.inMatchMenuBtn.classList.add('is-hidden');
       this._renderCurrentScreen();
     }
@@ -400,26 +601,24 @@ export class MenuFlow {
   }
 
   /* ========================================================================
-   * DOM構築・スタイル定義
+   * DOMマウント・モーダル・トースト
    * ======================================================================== */
 
   _mountDOM() {
-    // 1. フルスクリーンメニューオーバーレイ（#app の外、document.body 直下）
     this.overlayEl = document.createElement('div');
     this.overlayEl.id = 'st-menu-overlay';
     document.body.appendChild(this.overlayEl);
 
-    // 2. 試合中のコンパクト「MENU」ボタン
     this.inMatchMenuBtn = document.createElement('button');
     this.inMatchMenuBtn.id = 'st-inmatch-menu-btn';
     this.inMatchMenuBtn.type = 'button';
     this.inMatchMenuBtn.className = 'is-hidden';
-    this.inMatchMenuBtn.textContent = 'MENU';
+    this.inMatchMenuBtn.innerHTML = `<span class="st-burger"></span><span>MENU</span>`;
     this.inMatchMenuBtn.addEventListener('click', () => {
       this._showConfirmModal(
-        '試合を中断してメニューへ戻りますか？',
-        '現在の試合経過は破棄されます。',
-        'メニューへ戻る',
+        'MATCH PAUSE',
+        '現在の試合を中断してタイトル画面へ戻りますか？進行中のスコアは破棄されます。',
+        'タイトルへ戻る',
         () => {
           if (this.onReturnToMenu) this.onReturnToMenu();
           this.showScreen('title');
@@ -428,7 +627,6 @@ export class MenuFlow {
     });
     document.body.appendChild(this.inMatchMenuBtn);
 
-    // 3. 確認モーダル＆トースト通知コンテナ
     this.modalEl = document.createElement('div');
     this.modalEl.id = 'st-modal-backdrop';
     this.modalEl.className = 'is-hidden';
@@ -439,23 +637,23 @@ export class MenuFlow {
     document.body.appendChild(this.toastEl);
   }
 
-  showToast(message, accentColor = '#38bdf8') {
-    this.toastEl.textContent = message;
-    this.toastEl.style.borderColor = accentColor;
+  showToast(message, accentColor = '#E8B931') {
+    this.toastEl.innerHTML = `<span class="st-toast-bar" style="background:${accentColor}"></span><span>${message}</span>`;
     this.toastEl.classList.add('is-visible');
     if (this._toastTimer) clearTimeout(this._toastTimer);
     this._toastTimer = setTimeout(() => {
       this.toastEl.classList.remove('is-visible');
-    }, 2200);
+    }, 2400);
   }
 
   _showConfirmModal(title, desc, confirmLabel, onConfirm) {
     this.modalEl.innerHTML = `
       <div class="st-modal-card">
+        <div class="st-modal-kicker">CONFIRMATION</div>
         <div class="st-modal-title">${title}</div>
         <div class="st-modal-desc">${desc}</div>
         <div class="st-modal-actions">
-          <button type="button" class="st-btn st-btn-ghost" data-action="cancel">キャンセル</button>
+          <button type="button" class="st-btn st-btn-ghost" data-action="cancel">CANCEL</button>
           <button type="button" class="st-btn st-btn-danger" data-action="confirm">${confirmLabel}</button>
         </div>
       </div>
@@ -470,10 +668,6 @@ export class MenuFlow {
       onConfirm();
     };
   }
-
-  /* ========================================================================
-   * 各画面レンダリング
-   * ======================================================================== */
 
   _renderCurrentScreen() {
     switch (this.currentScreen) {
@@ -494,141 +688,184 @@ export class MenuFlow {
     }
   }
 
-  /* ---------- 1. タイトル画面 ---------- */
+  /* ========================================================================
+   * 1. タイトル画面（3Dライブ体育館を開放する非対称スポーツ中継レイアウト）
+   * ======================================================================== */
+
   _renderTitleScreen() {
     const cleared = this.saveData.clearedStageIds.length;
     const totalStages = this.stages.length;
+    const nextStage = this.getStageByIndex(
+      Math.min(this.saveData.highestUnlockedStageIndex, Math.max(0, totalStages - 1))
+    );
     const lineup = this.getActiveLineupCharacters();
+    const teamOvr = this.getTeamAverageOvr();
 
-    const lineupChips = ROLES.map((role) => {
+    const lineupHudRows = ROLES.map((role) => {
       const c = lineup[role];
+      const eff = c ? c.stats : null;
+      const ovr = eff
+        ? Math.round((eff.POW + eff.JMP + eff.SPD + eff.TEC + eff.SRV) / 5)
+        : 60;
       const meta = ROLE_META[role];
       return `
-        <div class="st-mini-chip">
-          <span class="st-mini-role" style="color:${meta.color}">${meta.label}</span>
-          <span class="st-mini-name">${c ? c.name : '-'}</span>
+        <div class="st-regu-row">
+          <span class="st-regu-tag" style="color:${meta.color}">${meta.short}</span>
+          <span class="st-regu-name">${c ? c.name : '-'}</span>
+          <span class="st-regu-ovr">${ovr}</span>
         </div>
       `;
     }).join('');
 
     this.overlayEl.innerHTML = `
-      <div class="st-shell st-title-shell">
-        <header class="st-topbar">
-          <div class="st-brand-pill">
-            <span class="st-dot"></span>
-            <span>WORLD REGU CHAMPIONSHIP</span>
-          </div>
-          <div class="st-topbar-right">
-            <div class="st-exp-pill">
-              <span class="st-exp-label">EXP</span>
-              <span class="st-exp-val">${this.saveData.exp.toLocaleString()}</span>
+      <div class="st-title-stage">
+        <div class="st-title-rail st-enter">
+          <div class="st-title-brand">
+            <div class="st-emblem-box">${svgTakrawEmblem(30)}</div>
+            <div>
+              <div class="st-kicker">ISTAF PRO SERIES // 3v3 REGU</div>
+              <h1 class="st-wordmark">SEPAK TAKRAW <span>3D</span></h1>
             </div>
-            <div class="st-stat-pill">CLEAR ${cleared}/${totalStages}</div>
-            <button type="button" class="st-btn st-btn-xs st-btn-ghost" data-action="reset-save">
-              データ初期化
+          </div>
+
+          <nav class="st-nav-stack" aria-label="メインメニュー">
+            <button type="button" class="st-nav-item st-nav-primary" data-action="go-tour">
+              <span class="st-nav-index">01</span>
+              <span class="st-nav-body">
+                <span class="st-nav-label">WORLD TOUR</span>
+                <span class="st-nav-sub">NEXT: ST.${nextStage ? nextStage.stageNumber : 1} ${nextStage ? nextStage.nameJa : ''}</span>
+              </span>
+              <span class="st-nav-right">
+                <span class="st-nav-stat">${cleared}/${totalStages}</span>
+                ${svgArrowRight(16)}
+              </span>
+            </button>
+
+            <button type="button" class="st-nav-item" data-action="go-team">
+              <span class="st-nav-index">02</span>
+              <span class="st-nav-body">
+                <span class="st-nav-label">REGU &amp; TRAINING</span>
+                <span class="st-nav-sub">選手入替・EXP能力強化</span>
+              </span>
+              <span class="st-nav-right">
+                <span class="st-nav-stat">OVR ${teamOvr}</span>
+                ${svgArrowRight(16)}
+              </span>
+            </button>
+
+            <button type="button" class="st-nav-item is-locked" data-action="go-online">
+              <span class="st-nav-index">03</span>
+              <span class="st-nav-body">
+                <span class="st-nav-label">ONLINE MATCH</span>
+                <span class="st-nav-sub">STEP 12 リアルタイム通信対戦</span>
+              </span>
+              <span class="st-nav-right">
+                <span class="st-nav-lock">${svgLock(14)}</span>
+              </span>
+            </button>
+          </nav>
+
+          <div class="st-title-foot-actions">
+            <div class="st-record-line">
+              <span>RECORD</span>
+              <strong>${this.saveData.records.wins}W - ${this.saveData.records.losses}L</strong>
+            </div>
+            <button type="button" class="st-link-danger" data-action="reset-save">
+              RESET SAVE
             </button>
           </div>
-        </header>
+        </div>
 
-        <main class="st-title-grid">
-          <section class="st-hero-col">
-            <div class="st-hero-kicker">3 vs 3 ACROBATIC FOOT VOLLEY</div>
-            <h1 class="st-hero-title">SEPAK<br>TAKRAW <span>3D</span></h1>
-            <p class="st-hero-sub">
-              ホースサーブ・スワイプトス・ローリングスパイクを繋ぎ、<br>
-              東南アジアの強豪6カ国を制覇せよ。
-            </p>
-            <div class="st-lineup-strip">
-              <div class="st-strip-label">ACTIVE REGU</div>
-              <div class="st-strip-chips">${lineupChips}</div>
+        <aside class="st-title-live-hud st-enter">
+          <div class="st-live-badge">
+            <span class="st-live-dot"></span>
+            <span>LIVE COURT PREVIEW</span>
+          </div>
+          <div class="st-regu-card">
+            <div class="st-regu-card-head">
+              <span>ACTIVE REGU</span>
+              <strong>TEAM OVR ${teamOvr}</strong>
             </div>
-          </section>
+            ${lineupHudRows}
+          </div>
+        </aside>
 
-          <section class="st-menu-col">
-            <button type="button" class="st-mode-card st-mode-primary" data-action="go-tour">
-              <div class="st-mode-badge">STAGE ${Math.min(this.saveData.highestUnlockedStageIndex + 1, totalStages)} / ${totalStages}</div>
-              <div class="st-mode-title">WORLD TOUR</div>
-              <div class="st-mode-desc">ローカル大会〜絶対王者タイまで6カ国を制覇</div>
-              <span class="st-mode-arrow">▶</span>
-            </button>
-
-            <button type="button" class="st-mode-card st-mode-secondary" data-action="go-team">
-              <div class="st-mode-badge">UNLOCKED ${this.saveData.unlockedCharacterIds.length}/${this.characters.length}</div>
-              <div class="st-mode-title">TEAM & TRAINING</div>
-              <div class="st-mode-desc">3ポジション選手入替・EXP消費で能力強化</div>
-              <span class="st-mode-arrow">▶</span>
-            </button>
-
-            <button type="button" class="st-mode-card st-mode-locked" data-action="go-online">
-              <div class="st-mode-badge st-badge-lock">STEP 12 COMING SOON</div>
-              <div class="st-mode-title">ONLINE MATCH</div>
-              <div class="st-mode-desc">全国のプレイヤーと3vs3リアルタイム通信対戦</div>
-              <span class="st-mode-arrow">🔒</span>
-            </button>
-          </section>
-        </main>
+        <footer class="st-broadcast-ticker">
+          <div class="st-ticker-tag">WORLD CIRCUIT</div>
+          <div class="st-ticker-metrics">
+            <span>EXP <strong>${this.saveData.exp.toLocaleString()}</strong></span>
+            <span class="st-sep">/</span>
+            <span>STAGES <strong>${cleared}/${totalStages}</strong></span>
+            <span class="st-sep">/</span>
+            <span>ROSTER <strong>${this.saveData.unlockedCharacterIds.length}/${this.characters.length}</strong></span>
+          </div>
+          <div class="st-ticker-right">AUTO-SAVE ENABLED</div>
+        </footer>
       </div>
     `;
 
-    this.overlayEl.querySelector('[data-action="go-tour"]').onclick = () => {
-      this.showScreen('tour');
-    };
-    this.overlayEl.querySelector('[data-action="go-team"]').onclick = () => {
-      this.showScreen('team');
-    };
+    this.overlayEl.querySelector('[data-action="go-tour"]').onclick = () => this.showScreen('tour');
+    this.overlayEl.querySelector('[data-action="go-team"]').onclick = () => this.showScreen('team');
     this.overlayEl.querySelector('[data-action="go-online"]').onclick = () => {
-      this.showToast('オンライン対戦は Step 12 で解放されます！', '#fbbf24');
+      this.showToast('ONLINE MATCH — STEP 12 で解放予定', '#E8B931');
     };
     this.overlayEl.querySelector('[data-action="reset-save"]').onclick = () => {
       this._showConfirmModal(
-        'セーブデータを初期化しますか？',
-        '解放済みステージ・選手・所持EXP・ステータス強化がすべて初期状態に戻ります。',
-        '完全に初期化する',
+        'RESET SAVE DATA',
+        '解放済みステージ・選手・所持EXP・能力強化をすべて初期状態に戻します。',
+        '完全に初期化',
         () => this.resetSaveData()
       );
     };
   }
 
-  /* ---------- 2. ワールドツアー選択画面（6カ国カード） ---------- */
+  /* ========================================================================
+   * 2. ワールドツアー選択画面（6カ国トーナメント・スカウティングボード）
+   * ======================================================================== */
+
   _renderTourScreen() {
     const selectedStage = this.getStageByIndex(this.selectedStageIndex);
     const isSelectedUnlocked = this.selectedStageIndex <= this.saveData.highestUnlockedStageIndex;
-    const isSelectedCleared = selectedStage && this.saveData.clearedStageIds.includes(selectedStage.id);
-    const baseExp = STAGE_BASE_EXP[this.selectedStageIndex] ?? 200;
+    const isSelectedCleared =
+      selectedStage && this.saveData.clearedStageIds.includes(selectedStage.id);
+    const baseExp = STAGE_BASE_EXP[this.selectedStageIndex] ?? 220;
     const unlockChar = selectedStage?.unlockCharacterId
       ? this.charMap.get(selectedStage.unlockCharacterId)
       : null;
 
-    const cardsHtml = this.stages
+    const stageRowsHtml = this.stages
       .map((stage, idx) => {
         const unlocked = idx <= this.saveData.highestUnlockedStageIndex;
         const cleared = this.saveData.clearedStageIds.includes(stage.id);
         const active = idx === this.selectedStageIndex;
-        const stars = '★'.repeat(stage.difficulty) + '☆'.repeat(Math.max(0, 6 - stage.difficulty));
-        const jersey = stage.uniform?.jerseyColor || '#334155';
-        const trim = stage.uniform?.jerseyTrimColor || '#f8fafc';
+        const jersey = toCssColor(stage.uniform?.jerseyColor, '#E8B931');
+        const trim = toCssColor(stage.uniform?.jerseyTrimColor, '#F4F3EE');
+        const diffBars = Array.from({ length: 6 }, (_, i) =>
+          `<i class="${i < stage.difficulty ? 'is-on' : ''}"></i>`
+        ).join('');
 
         return `
           <button
             type="button"
-            class="st-stage-card ${active ? 'is-selected' : ''} ${unlocked ? '' : 'is-locked'}"
+            class="st-nation-card ${active ? 'is-selected' : ''} ${unlocked ? '' : 'is-locked'}"
             data-stage-index="${idx}"
-            style="--accent:${jersey}; --trim:${trim};"
+            style="--team-accent:${jersey};"
           >
-            <div class="st-stage-head">
-              <span class="st-stage-num">ST.${stage.stageNumber}</span>
-              <span class="st-stage-code">${stage.countryCode}</span>
-              ${
-                cleared
-                  ? '<span class="st-stage-cleared">CLEAR</span>'
-                  : unlocked
-                  ? '<span class="st-stage-open">OPEN</span>'
-                  : '<span class="st-stage-lock">🔒</span>'
-              }
+            <div class="st-nation-top">
+              <div class="st-nation-flag-wrap">
+                ${svgFlag(stage.countryCode, jersey, trim)}
+                <span class="st-nation-num">ST.0${stage.stageNumber}</span>
+              </div>
+              <span class="st-nation-status ${cleared ? 'is-clear' : unlocked ? 'is-open' : 'is-lock'}">
+                ${cleared ? `${svgCheck(11)} CLEARED` : unlocked ? 'OPEN' : `${svgLock(11)} LOCKED`}
+              </span>
             </div>
-            <div class="st-stage-name">${stage.nameJa}</div>
-            <div class="st-stage-tag">${stage.styleTag}</div>
-            <div class="st-stage-stars">${stars}</div>
+            <div class="st-nation-name">${stage.nameJa}</div>
+            <div class="st-nation-tag">${stage.styleTag}</div>
+            <div class="st-nation-foot">
+              <span class="st-nation-code">${stage.countryCode}</span>
+              <span class="st-diff-bars" aria-label="難易度 ${stage.difficulty}/6">${diffBars}</span>
+            </div>
           </button>
         `;
       })
@@ -638,73 +875,108 @@ export class MenuFlow {
       ? ROLES.map((role) => {
           const member = selectedStage.roster?.[role];
           if (!member) return '';
-          const topStat = STAT_KEYS.reduce((best, k) =>
-            (member.stats[k] || 0) > (member.stats[best] || 0) ? k : best
-          , 'POW');
+          const ovr = Math.round(
+            STAT_KEYS.reduce((acc, k) => acc + (member.stats[k] || 60), 0) / 5
+          );
+          const topStat = STAT_KEYS.reduce(
+            (best, k) => ((member.stats[k] || 0) > (member.stats[best] || 0) ? k : best),
+            'POW'
+          );
           return `
-            <div class="st-opp-row">
-              <span class="st-opp-role" style="color:${ROLE_META[role].color}">${ROLE_META[role].label}</span>
-              <span class="st-opp-name">${member.name}</span>
-              <span class="st-opp-best">${topStat} <strong>${member.stats[topStat]}</strong></span>
+            <div class="st-scout-row">
+              <span class="st-scout-role" style="color:${ROLE_META[role].color}">${ROLE_META[role].short}</span>
+              <span class="st-scout-name">${member.name}</span>
+              <span class="st-scout-peak">${topStat} <b>${member.stats[topStat]}</b></span>
+              <span class="st-scout-ovr">${ovr}</span>
             </div>
           `;
         }).join('')
       : '';
 
+    const jersey = toCssColor(selectedStage?.uniform?.jerseyColor, '#E8B931');
+    const trim = toCssColor(selectedStage?.uniform?.jerseyTrimColor, '#F4F3EE');
+
     this.overlayEl.innerHTML = `
-      <div class="st-shell st-tour-shell">
-        <header class="st-topbar">
-          <div class="st-topbar-left">
-            <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="back">◀ TITLE</button>
-            <h2 class="st-screen-title">WORLD TOUR <span>6 STAGES</span></h2>
+      <div class="st-page-shell st-enter">
+        <header class="st-header">
+          <div class="st-header-left">
+            <button type="button" class="st-back-btn" data-action="back">
+              ${svgArrowLeft(14)}<span>TITLE</span>
+            </button>
+            <div class="st-header-title">
+              <span class="st-header-kicker">CHAMPIONSHIP CIRCUIT</span>
+              <h2>WORLD TOUR <em>${this.saveData.clearedStageIds.length}/${this.stages.length}</em></h2>
+            </div>
           </div>
-          <div class="st-topbar-right">
-            <div class="st-exp-pill">
-              <span class="st-exp-label">EXP</span>
-              <span class="st-exp-val">${this.saveData.exp.toLocaleString()}</span>
+          <div class="st-header-right">
+            <div class="st-exp-chip">
+              <span>EXP</span><strong>${this.saveData.exp.toLocaleString()}</strong>
             </div>
             <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="go-team">
-              編成＆育成
+              REGU &amp; TRAINING
             </button>
           </div>
         </header>
 
-        <main class="st-tour-body">
-          <section class="st-stage-grid">${cardsHtml}</section>
+        <main class="st-tour-layout">
+          <section class="st-nation-grid">${stageRowsHtml}</section>
 
-          <aside class="st-stage-detail">
+          <aside class="st-scout-panel">
             ${
               selectedStage
                 ? `
-              <div class="st-detail-banner" style="border-left-color:${selectedStage.uniform?.jerseyColor || '#38bdf8'}">
-                <div class="st-detail-kicker">STAGE ${selectedStage.stageNumber} · ${selectedStage.teamName}</div>
-                <div class="st-detail-name">${selectedStage.nameJa}</div>
-                <div class="st-detail-style">${selectedStage.styleTag}</div>
+              <div class="st-scout-head" style="--team-accent:${jersey}">
+                <div class="st-scout-flag-lg">
+                  ${svgFlag(selectedStage.countryCode, jersey, trim)}
+                </div>
+                <div class="st-scout-head-txt">
+                  <div class="st-scout-kicker">STAGE 0${selectedStage.stageNumber} // ${selectedStage.teamName}</div>
+                  <div class="st-scout-title">${selectedStage.nameJa}</div>
+                  <div class="st-scout-style">${selectedStage.styleTag}</div>
+                </div>
               </div>
 
-              <p class="st-detail-desc">${selectedStage.description}</p>
-              <div class="st-detail-hint"><strong>攻略ヒント:</strong> ${selectedStage.tacticalHint}</div>
+              <p class="st-scout-desc">${selectedStage.description}</p>
 
-              <div class="st-opp-list">${oppRosterHtml}</div>
+              <div class="st-scout-hint">
+                <span class="st-hint-tag">SCOUT NOTE</span>
+                <span>${selectedStage.tacticalHint}</span>
+              </div>
 
-              <div class="st-reward-row">
-                <span>勝利報酬: <strong>+${baseExp} EXP</strong>${!isSelectedCleared ? ' + 初回ボーナス' : ''}</span>
+              <div class="st-scout-block">
+                <div class="st-block-label">OPPONENT REGU</div>
+                <div class="st-scout-list">${oppRosterHtml}</div>
+              </div>
+
+              <div class="st-reward-strip">
+                <div class="st-reward-item">
+                  <span>WIN REWARD</span>
+                  <strong>+${baseExp} EXP${!isSelectedCleared ? ' + FIRST' : ''}</strong>
+                </div>
                 ${
                   unlockChar
-                    ? `<span class="st-unlock-pill">撃破解放: ${unlockChar.name} (${ROLE_META[unlockChar.role].label})</span>`
+                    ? `
+                  <div class="st-reward-item is-unlock">
+                    <span>UNLOCK PLAYER</span>
+                    <strong>${unlockChar.name} (${ROLE_META[unlockChar.role].short})</strong>
+                  </div>`
                     : ''
                 }
               </div>
 
-              <div class="st-detail-cta">
+              <div class="st-scout-cta">
                 ${
                   isSelectedUnlocked
-                    ? `<button type="button" class="st-btn st-btn-primary st-btn-lg" data-action="start-match">
-                        MATCH START ▶
-                      </button>`
-                    : `<button type="button" class="st-btn st-btn-disabled st-btn-lg" disabled>
-                        🔒 STAGE ${selectedStage.stageNumber - 1} クリアで解放
-                      </button>`
+                    ? `
+                  <button type="button" class="st-btn st-btn-volt st-btn-kickoff" data-action="start-match">
+                    <span>KICK OFF</span>
+                    ${svgArrowRight(17)}
+                  </button>`
+                    : `
+                  <button type="button" class="st-btn st-btn-locked-lg" disabled>
+                    ${svgLock(14)}
+                    <span>STAGE 0${selectedStage.stageNumber - 1} クリアで解放</span>
+                  </button>`
                 }
               </div>
             `
@@ -718,7 +990,7 @@ export class MenuFlow {
     this.overlayEl.querySelector('[data-action="back"]').onclick = () => this.showScreen('title');
     this.overlayEl.querySelector('[data-action="go-team"]').onclick = () => this.showScreen('team');
 
-    this.overlayEl.querySelectorAll('.st-stage-card').forEach((btn) => {
+    this.overlayEl.querySelectorAll('.st-nation-card').forEach((btn) => {
       btn.onclick = () => {
         this.selectedStageIndex = Number(btn.dataset.stageIndex);
         this._renderTourScreen();
@@ -739,7 +1011,10 @@ export class MenuFlow {
     }
   }
 
-  /* ---------- 3. チーム編成＆EXPレベリング画面 ---------- */
+  /* ========================================================================
+   * 3. チーム編成＆レベリング画面（ハーフコート戦術図＋5角形レーダーチャート）
+   * ======================================================================== */
+
   _renderTeamScreen() {
     const activeRole = this.selectedRole;
     const selectedCharId = this.saveData.lineup[activeRole];
@@ -749,30 +1024,33 @@ export class MenuFlow {
     const pendingCost = this.getPendingUpgradeCost(selectedCharId);
     const remainingExp = this.saveData.exp - pendingCost;
     const hasPending = STAT_KEYS.some((k) => this.pendingDeltas[k] > 0);
+    const curOvr = Math.round(
+      STAT_KEYS.reduce((s, k) => s + currentStats[k], 0) / 5
+    );
+    const prevOvr = Math.round(
+      STAT_KEYS.reduce((s, k) => s + previewStats[k], 0) / 5
+    );
 
-    // 3ポジションタブ（現在メンバー表示）
-    const roleTabsHtml = ROLES.map((role) => {
+    // ハーフコート戦術図上の3ポジションノード
+    const courtNodesHtml = ROLES.map((role) => {
       const cid = this.saveData.lineup[role];
       const ch = this.charMap.get(cid);
       const eff = this.getCharacterEffectiveStats(cid);
-      const ovr = Math.round(
-        (eff.POW + eff.JMP + eff.SPD + eff.TEC + eff.SRV) / 5
-      );
-      const isSelected = role === activeRole;
+      const ovr = Math.round(STAT_KEYS.reduce((s, k) => s + eff[k], 0) / 5);
       const meta = ROLE_META[role];
+      const isSelected = role === activeRole;
       return `
         <button
           type="button"
-          class="st-role-slot ${isSelected ? 'is-selected' : ''}"
+          class="st-court-node st-node-${role} ${isSelected ? 'is-selected' : ''}"
           data-role="${role}"
           style="--role-color:${meta.color}"
         >
-          <div class="st-slot-top">
-            <span class="st-slot-role">${meta.label}</span>
-            <span class="st-slot-ovr">OVR ${ovr}</span>
-          </div>
-          <div class="st-slot-name">${ch ? ch.name : '-'}</div>
-          <div class="st-slot-arch">${ch ? ch.archetype : ''}</div>
+          <span class="st-node-badge">${meta.short}</span>
+          <span class="st-node-info">
+            <strong>${ch ? ch.name : '-'}</strong>
+            <em>OVR ${ovr}</em>
+          </span>
         </button>
       `;
     }).join('');
@@ -784,33 +1062,39 @@ export class MenuFlow {
         const unlocked = this.saveData.unlockedCharacterIds.includes(c.id);
         const equipped = c.id === selectedCharId;
         const unlockStage = c.unlockStageId ? this.stageMap.get(c.unlockStageId) : null;
+        const eff = this.getCharacterEffectiveStats(c.id);
+        const ovr = Math.round(STAT_KEYS.reduce((s, k) => s + eff[k], 0) / 5);
+        const jersey = toCssColor(c.appearance?.jerseyColor, '#2563EB');
+        const trim = toCssColor(c.appearance?.jerseyTrimColor, '#F4F3EE');
+
         return `
           <button
             type="button"
-            class="st-cand-item ${equipped ? 'is-equipped' : ''} ${unlocked ? '' : 'is-locked'}"
+            class="st-roster-item ${equipped ? 'is-equipped' : ''} ${unlocked ? '' : 'is-locked'}"
             data-char-id="${c.id}"
             ${unlocked ? '' : 'disabled'}
           >
-            <div class="st-cand-swatch" style="background:${c.appearance?.jerseyColor || '#1d4ed8'}; border-color:${c.appearance?.jerseyTrimColor || '#fff'}"></div>
-            <div class="st-cand-info">
-              <div class="st-cand-name">
+            <span class="st-kit-chip" style="background:${jersey}; border-bottom-color:${trim}"></span>
+            <span class="st-roster-main">
+              <span class="st-roster-name">
                 ${c.name} <small>${c.nameJa}</small>
-                ${equipped ? '<span class="st-tag-equipped">IN</span>' : ''}
-              </div>
-              <div class="st-cand-sub">
+                ${equipped ? '<span class="st-in-badge">ACTIVE</span>' : ''}
+              </span>
+              <span class="st-roster-sub">
                 ${
                   unlocked
                     ? c.title
-                    : `🔒 ${unlockStage ? unlockStage.nameJa : 'ツアー進行'} 撃破で解放`
+                    : `${svgLock(10)} ${unlockStage ? unlockStage.nameJa : 'ツアー進行'} 撃破で解放`
                 }
-              </div>
-            </div>
+              </span>
+            </span>
+            <span class="st-roster-ovr">${unlocked ? ovr : '--'}</span>
           </button>
         `;
       })
       .join('');
 
-    // 5ステータス強化＋プレビューバー
+    // 5ステータス強化行
     const statRowsHtml = STAT_KEYS.map((key) => {
       const meta = STAT_META[key];
       const cur = currentStats[key];
@@ -821,33 +1105,27 @@ export class MenuFlow {
       const canSub = delta > 0;
 
       return `
-        <div class="st-stat-row">
-          <div class="st-stat-meta">
-            <span class="st-stat-key" style="color:${meta.color}">${meta.label}</span>
-            <span class="st-stat-desc">${meta.desc}</span>
+        <div class="st-train-row">
+          <div class="st-train-key-col">
+            <span class="st-train-key" style="color:${meta.color}">${meta.label}</span>
+            <span class="st-train-desc">${meta.desc}</span>
           </div>
-          <div class="st-stat-bar-wrap">
-            <div class="st-stat-bar-bg">
-              <div class="st-stat-bar-cur" style="width:${cur}%; background:${meta.color}"></div>
-              ${
-                delta > 0
-                  ? `<div class="st-stat-bar-preview" style="left:${cur}%; width:${next - cur}%"></div>`
-                  : ''
-              }
-            </div>
-          </div>
-          <div class="st-stat-nums">
-            <span class="st-stat-cur">${cur}</span>
+          <div class="st-train-bar">
+            <div class="st-train-bar-cur" style="width:${cur}%; background:${meta.color}"></div>
             ${
               delta > 0
-                ? `<span class="st-stat-arrow">→</span><span class="st-stat-next">${next}</span>`
+                ? `<div class="st-train-bar-add" style="left:${cur}%; width:${next - cur}%"></div>`
                 : ''
             }
           </div>
-          <div class="st-stat-ctrl">
-            <button type="button" class="st-step-btn" data-stat-sub="${key}" ${canSub ? '' : 'disabled'}>−</button>
-            <button type="button" class="st-step-btn st-step-add" data-stat-add="${key}" ${canAdd ? '' : 'disabled'}>
-              +${next < MAX_STAT_VALUE ? `<small>${nextStepCost}</small>` : 'MAX'}
+          <div class="st-train-val">
+            <span>${cur}</span>
+            ${delta > 0 ? `<em class="st-train-next">+${delta}</em>` : ''}
+          </div>
+          <div class="st-train-btns">
+            <button type="button" class="st-qty-btn" data-stat-sub="${key}" ${canSub ? '' : 'disabled'}>−</button>
+            <button type="button" class="st-qty-btn is-add" data-stat-add="${key}" ${canAdd ? '' : 'disabled'}>
+              ${next < MAX_STAT_VALUE ? `+1<small>${nextStepCost}</small>` : 'MAX'}
             </button>
           </div>
         </div>
@@ -855,64 +1133,93 @@ export class MenuFlow {
     }).join('');
 
     this.overlayEl.innerHTML = `
-      <div class="st-shell st-team-shell">
-        <header class="st-topbar">
-          <div class="st-topbar-left">
-            <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="back">◀ TITLE</button>
-            <h2 class="st-screen-title">TEAM & TRAINING</h2>
-          </div>
-          <div class="st-topbar-right">
-            <div class="st-exp-pill ${hasPending ? 'is-previewing' : ''}">
-              <span class="st-exp-label">EXP</span>
-              <span class="st-exp-val">${this.saveData.exp.toLocaleString()}</span>
-              ${
-                hasPending
-                  ? `<span class="st-exp-after">→ ${remainingExp.toLocaleString()}</span>`
-                  : ''
-              }
+      <div class="st-page-shell st-enter">
+        <header class="st-header">
+          <div class="st-header-left">
+            <button type="button" class="st-back-btn" data-action="back">
+              ${svgArrowLeft(14)}<span>TITLE</span>
+            </button>
+            <div class="st-header-title">
+              <span class="st-header-kicker">SQUAD MANAGEMENT &amp; LEVELING</span>
+              <h2>REGU &amp; TRAINING</h2>
             </div>
-            <button type="button" class="st-btn st-btn-primary st-btn-sm" data-action="go-tour">
-              ツアーへ ▶
+          </div>
+          <div class="st-header-right">
+            <div class="st-exp-chip ${hasPending ? 'is-spending' : ''}">
+              <span>EXP</span>
+              <strong>${this.saveData.exp.toLocaleString()}</strong>
+              ${hasPending ? `<em class="st-exp-delta">→ ${remainingExp.toLocaleString()}</em>` : ''}
+            </div>
+            <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="go-tour">
+              WORLD TOUR ${svgArrowRight(13)}
             </button>
           </div>
         </header>
 
-        <main class="st-team-body">
-          <section class="st-team-left">
-            <div class="st-role-slots">${roleTabsHtml}</div>
-            <div class="st-panel-label">選手入替 (${ROLE_META[activeRole].label} / ${ROLE_META[activeRole].ja})</div>
-            <div class="st-cand-list">${candidateListHtml}</div>
+        <main class="st-team-layout">
+          <section class="st-team-col-left">
+            <div class="st-court-box">
+              <div class="st-court-label">FORMATION // TAP ROLE TO EDIT</div>
+              <svg class="st-court-svg" viewBox="0 0 240 128" aria-hidden="true">
+                <rect x="12" y="12" width="216" height="106" fill="rgba(232,185,49,0.05)" stroke="rgba(244,243,238,0.28)" stroke-width="1.4"/>
+                <line x1="12" y1="12" x2="228" y2="12" stroke="#E8B931" stroke-width="3"/>
+                <line x1="120" y1="12" x2="120" y2="118" stroke="rgba(244,243,238,0.16)" stroke-width="1" stroke-dasharray="3 3"/>
+                <path d="M12 38 A26 26 0 0 0 38 12" fill="none" stroke="rgba(244,243,238,0.28)" stroke-width="1.2"/>
+                <path d="M228 38 A26 26 0 0 1 202 12" fill="none" stroke="rgba(244,243,238,0.28)" stroke-width="1.2"/>
+                <circle cx="120" cy="86" r="14" fill="none" stroke="rgba(244,243,238,0.28)" stroke-width="1.2"/>
+              </svg>
+              ${courtNodesHtml}
+            </div>
+
+            <div class="st-roster-wrap">
+              <div class="st-block-label">
+                SELECT ${ROLE_META[activeRole].label} <span>(${ROLE_META[activeRole].ja})</span>
+              </div>
+              <div class="st-roster-list">${candidateListHtml}</div>
+            </div>
           </section>
 
-          <section class="st-team-right">
+          <section class="st-team-col-right">
             ${
               selectedChar
                 ? `
-              <div class="st-char-header">
-                <div>
-                  <div class="st-char-kicker">${selectedChar.archetype} · ${ROLE_META[selectedChar.role].label}</div>
-                  <div class="st-char-name">${selectedChar.name} <span>${selectedChar.nameJa}</span></div>
+              <div class="st-profile-head">
+                <div class="st-profile-id">
+                  <div class="st-profile-role" style="color:${ROLE_META[selectedChar.role].color}">
+                    ${ROLE_META[selectedChar.role].label} // ${selectedChar.archetype}
+                  </div>
+                  <div class="st-profile-name">
+                    ${selectedChar.name} <span>${selectedChar.nameJa}</span>
+                  </div>
+                  <div class="st-profile-bio">${selectedChar.title} — ${selectedChar.description}</div>
                 </div>
-                <div class="st-char-title">${selectedChar.title}</div>
+                <div class="st-ovr-box">
+                  <span>OVR</span>
+                  <strong>${curOvr}${prevOvr > curOvr ? `<em>→${prevOvr}</em>` : ''}</strong>
+                </div>
               </div>
-              <p class="st-char-desc">${selectedChar.description}</p>
 
-              <div class="st-stat-list">${statRowsHtml}</div>
+              <div class="st-training-grid">
+                <div class="st-radar-wrap">
+                  ${svgRadarChart(currentStats, previewStats, hasPending)}
+                </div>
+                <div class="st-train-list">${statRowsHtml}</div>
+              </div>
 
-              <div class="st-upgrade-footer">
-                <div class="st-cost-summary">
+              <div class="st-train-footer">
+                <div class="st-train-cost">
                   ${
                     hasPending
-                      ? `消費EXP: <strong>-${pendingCost.toLocaleString()}</strong> （残り ${remainingExp.toLocaleString()}）`
-                      : '＋ボタンで強化をプレビューできます（自動セーブ対応）'
+                      ? `COST <strong>-${pendingCost.toLocaleString()} EXP</strong> <span>(残り ${remainingExp.toLocaleString()})</span>`
+                      : '＋1 で能力強化をプレビュー（レーダーチャート連動）'
                   }
                 </div>
-                <div class="st-upgrade-actions">
+                <div class="st-train-actions">
                   <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="clear-preview" ${hasPending ? '' : 'disabled'}>
-                    取消
+                    CANCEL
                   </button>
-                  <button type="button" class="st-btn st-btn-confirm st-btn-sm" data-action="apply-upgrade" ${hasPending ? '' : 'disabled'}>
-                    強化を確定
+                  <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="apply-upgrade" ${hasPending ? '' : 'disabled'}>
+                    APPLY UPGRADE
                   </button>
                 </div>
               </div>
@@ -927,7 +1234,7 @@ export class MenuFlow {
     this.overlayEl.querySelector('[data-action="back"]').onclick = () => this.showScreen('title');
     this.overlayEl.querySelector('[data-action="go-tour"]').onclick = () => this.showScreen('tour');
 
-    this.overlayEl.querySelectorAll('.st-role-slot').forEach((btn) => {
+    this.overlayEl.querySelectorAll('.st-court-node').forEach((btn) => {
       btn.onclick = () => {
         this.selectedRole = btn.dataset.role;
         this.pendingDeltas = this._emptyStatBlock();
@@ -935,7 +1242,7 @@ export class MenuFlow {
       };
     });
 
-    this.overlayEl.querySelectorAll('.st-cand-item:not([disabled])').forEach((btn) => {
+    this.overlayEl.querySelectorAll('.st-roster-item:not([disabled])').forEach((btn) => {
       btn.onclick = () => {
         const nextId = btn.dataset.charId;
         if (this.saveData.lineup[activeRole] === nextId) return;
@@ -946,7 +1253,7 @@ export class MenuFlow {
           this.onLineupChanged(this.getActiveLineupCharacters());
         }
         const ch = this.charMap.get(nextId);
-        this.showToast(`${ROLE_META[activeRole].label} を ${ch?.name} に変更しました`, ROLE_META[activeRole].color);
+        this.showToast(`${ROLE_META[activeRole].label} → ${ch?.name}`, ROLE_META[activeRole].color);
         this._renderTeamScreen();
       };
     });
@@ -1001,13 +1308,16 @@ export class MenuFlow {
         if (this.onLineupChanged) {
           this.onLineupChanged(this.getActiveLineupCharacters());
         }
-        this.showToast(`${selectedChar?.name} の強化を保存しました！`, '#10b981');
+        this.showToast(`${selectedChar?.name} UPGRADE SAVED`, '#C6F91F');
         this._renderTeamScreen();
       };
     }
   }
 
-  /* ---------- 4. 試合リザルト画面（EXP付与・解放演出・再戦/次へ/メニューへ） ---------- */
+  /* ========================================================================
+   * 4. 試合リザルト画面（スポーツ中継フルタイム・スコアボード）
+   * ======================================================================== */
+
   _renderResultScreen() {
     const res = this.lastResultData;
     if (!res) {
@@ -1015,84 +1325,108 @@ export class MenuFlow {
       return;
     }
 
-    const { isWin, stage, nextStage, snapshot, expBreakdown, newlyUnlockedStage, newlyUnlockedChar, isAllCleared } = res;
+    const {
+      isWin,
+      stage,
+      nextStage,
+      snapshot,
+      expBreakdown,
+      newlyUnlockedStage,
+      newlyUnlockedChar,
+      isAllCleared,
+    } = res;
     const ps = snapshot.stats?.player || {};
-    const setLines = (snapshot.setHistory || [])
-      .map((s) => `<span>SET ${s.set}: <strong>${s.player} - ${s.opponent}</strong></span>`)
+    const jersey = toCssColor(stage.uniform?.jerseyColor, '#E8B931');
+    const trim = toCssColor(stage.uniform?.jerseyTrimColor, '#F4F3EE');
+
+    const setStrips = (snapshot.setHistory || [])
+      .map((s) => `<span class="st-set-pill">S${s.set} <b>${s.player}-${s.opponent}</b></span>`)
       .join('');
 
-    const unlockAlerts = [];
+    const unlockCards = [];
     if (newlyUnlockedStage) {
-      unlockAlerts.push(
-        `<div class="st-unlock-banner">🌏 NEW STAGE UNLOCKED: <strong>STAGE ${newlyUnlockedStage.stageNumber} ${newlyUnlockedStage.nameJa}</strong></div>`
-      );
+      unlockCards.push(`
+        <div class="st-unlock-row is-stage">
+          <span class="st-unlock-icon">${svgArrowRight(13)}</span>
+          <span>NEXT STAGE UNLOCKED // <strong>ST.0${newlyUnlockedStage.stageNumber} ${newlyUnlockedStage.nameJa}</strong></span>
+        </div>
+      `);
     }
     if (newlyUnlockedChar) {
-      unlockAlerts.push(
-        `<div class="st-unlock-banner st-unlock-char">⚡ NEW PLAYER UNLOCKED: <strong>${newlyUnlockedChar.name} (${newlyUnlockedChar.nameJa} / ${ROLE_META[newlyUnlockedChar.role].label})</strong></div>`
-      );
+      unlockCards.push(`
+        <div class="st-unlock-row is-char">
+          <span class="st-unlock-icon">${svgCheck(13)}</span>
+          <span>NEW PLAYER JOINED // <strong>${newlyUnlockedChar.name} (${newlyUnlockedChar.nameJa} / ${ROLE_META[newlyUnlockedChar.role].label})</strong></span>
+        </div>
+      `);
     }
     if (isAllCleared) {
-      unlockAlerts.push(
-        `<div class="st-unlock-banner st-unlock-champ">🏆 WORLD TOUR CHAMPION! 全6カ国を制覇しました！</div>`
-      );
+      unlockCards.push(`
+        <div class="st-unlock-row is-champ">
+          <span class="st-unlock-icon">${svgCrown(14)}</span>
+          <span>WORLD CIRCUIT CHAMPION // <strong>全6カ国完全制覇</strong></span>
+        </div>
+      `);
     }
 
     this.overlayEl.innerHTML = `
-      <div class="st-shell st-result-shell">
-        <div class="st-result-card ${isWin ? 'is-win' : 'is-lose'}">
-          <div class="st-result-head">
-            <div>
-              <div class="st-result-stage">STAGE ${stage.stageNumber} · ${stage.nameJa}</div>
-              <div class="st-result-verdict">${isWin ? 'VICTORY!' : 'DEFEAT...'}</div>
+      <div class="st-result-stage st-enter">
+        <div class="st-result-board ${isWin ? 'is-win' : 'is-lose'}">
+          <div class="st-res-banner">
+            <div class="st-res-banner-left">
+              <div class="st-res-kicker">
+                ${svgFlag(stage.countryCode, jersey, trim)}
+                <span>FULL TIME // STAGE 0${stage.stageNumber} ${stage.nameJa}</span>
+              </div>
+              <div class="st-res-verdict">${isWin ? 'VICTORY' : 'DEFEAT'}</div>
             </div>
-            <div class="st-result-sets">
-              <div class="st-sets-big">${snapshot.sets?.player ?? 0} - ${snapshot.sets?.opponent ?? 0}</div>
-              <div class="st-sets-history">${setLines}</div>
+            <div class="st-res-scorebox">
+              <div class="st-res-sets">${snapshot.sets?.player ?? 0}<span>-</span>${snapshot.sets?.opponent ?? 0}</div>
+              <div class="st-res-setlist">${setStrips}</div>
             </div>
           </div>
 
-          ${unlockAlerts.length > 0 ? `<div class="st-unlock-stack">${unlockAlerts.join('')}</div>` : ''}
+          ${unlockCards.length > 0 ? `<div class="st-unlock-stack">${unlockCards.join('')}</div>` : ''}
 
-          <div class="st-result-grid">
-            <div class="st-res-box">
-              <div class="st-res-box-title">MATCH STATS</div>
-              <div class="st-res-kv"><span>TOTAL POINTS</span><strong>${ps.points ?? 0}</strong></div>
-              <div class="st-res-kv"><span>ROLLING SPIKE</span><strong>${ps.rolling ?? 0}</strong></div>
-              <div class="st-res-kv"><span>SCISSORS / TAP</span><strong>${ps.scissors ?? 0} / ${ps.tap ?? 0}</strong></div>
-              <div class="st-res-kv"><span>BLOCK / ACE</span><strong>${ps.block ?? 0} / ${ps.ace ?? 0}</strong></div>
+          <div class="st-res-columns">
+            <div class="st-res-panel">
+              <div class="st-block-label">MATCH STATISTICS</div>
+              <div class="st-kv"><span>TOTAL POINTS</span><strong>${ps.points ?? 0}</strong></div>
+              <div class="st-kv"><span>ROLLING SPIKE</span><strong>${ps.rolling ?? 0}</strong></div>
+              <div class="st-kv"><span>SCISSORS / TAP</span><strong>${ps.scissors ?? 0} / ${ps.tap ?? 0}</strong></div>
+              <div class="st-kv"><span>STUFF BLOCK / ACE</span><strong>${ps.block ?? 0} / ${ps.ace ?? 0}</strong></div>
             </div>
 
-            <div class="st-res-box">
-              <div class="st-res-box-title">EXP REWARD</div>
-              <div class="st-res-kv"><span>${isWin ? '勝利ベース報酬' : '試合参加EXP'}</span><strong>+${expBreakdown.earnedBase}</strong></div>
-              <div class="st-res-kv"><span>テクニックボーナス</span><strong>+${expBreakdown.techBonus}</strong></div>
+            <div class="st-res-panel">
+              <div class="st-block-label">EXP SETTLEMENT</div>
+              <div class="st-kv"><span>${isWin ? 'STAGE VICTORY' : 'MATCH PARTICIPATION'}</span><strong>+${expBreakdown.earnedBase}</strong></div>
+              <div class="st-kv"><span>TECHNICAL BONUS</span><strong>+${expBreakdown.techBonus}</strong></div>
               ${
                 expBreakdown.straightBonus > 0
-                  ? `<div class="st-res-kv"><span>ストレート勝利</span><strong>+${expBreakdown.straightBonus}</strong></div>`
+                  ? `<div class="st-kv"><span>STRAIGHT SETS</span><strong>+${expBreakdown.straightBonus}</strong></div>`
                   : ''
               }
               ${
                 expBreakdown.firstClearBonus > 0
-                  ? `<div class="st-res-kv st-res-gold"><span>初回クリアボーナス</span><strong>+${expBreakdown.firstClearBonus}</strong></div>`
+                  ? `<div class="st-kv is-gold"><span>FIRST CLEAR BONUS</span><strong>+${expBreakdown.firstClearBonus}</strong></div>`
                   : ''
               }
-              <div class="st-res-total">
-                <span>TOTAL GAINED</span>
-                <strong>+${expBreakdown.totalExp.toLocaleString()} EXP</strong>
+              <div class="st-res-total-line">
+                <span>TOTAL EXP</span>
+                <strong>+${expBreakdown.totalExp.toLocaleString()}</strong>
               </div>
-              <div class="st-res-balance">所持EXP: ${expBreakdown.newBalance.toLocaleString()}</div>
+              <div class="st-res-wallet">BALANCE: ${expBreakdown.newBalance.toLocaleString()} EXP</div>
             </div>
           </div>
 
-          <div class="st-result-actions">
+          <div class="st-res-actions">
             <button type="button" class="st-btn st-btn-ghost" data-action="to-menu">メニューへ</button>
             <button type="button" class="st-btn st-btn-outline" data-action="to-team">育成へ</button>
-            <button type="button" class="st-btn st-btn-secondary" data-action="rematch">再戦</button>
+            <button type="button" class="st-btn st-btn-gold" data-action="rematch">再戦</button>
             ${
               nextStage
-                ? `<button type="button" class="st-btn st-btn-primary" data-action="next-stage">
-                    次へ (${nextStage.countryCode}) ▶
+                ? `<button type="button" class="st-btn st-btn-volt" data-action="next-stage">
+                    次へ (${nextStage.countryCode}) ${svgArrowRight(14)}
                   </button>`
                 : ''
             }
@@ -1134,719 +1468,1132 @@ export class MenuFlow {
   }
 
   /* ========================================================================
-   * 横画面16:9最適化 CSS（スマホ横持ち〜PCまで余白・スクロール崩れなし）
+   * スポーツ中継デザインシステム CSS（高コントラスト・鋭角カット・16:9最適化）
    * ======================================================================== */
 
   _injectStyles() {
+    if (!document.getElementById('st-menu-fonts')) {
+      const link = document.createElement('link');
+      link.id = 'st-menu-fonts';
+      link.rel = 'stylesheet';
+      link.href =
+        'https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,700;1,800&family=Noto+Sans+JP:wght@500;700;900&display=swap';
+      document.head.appendChild(link);
+    }
+
     if (document.getElementById('st-menu-flow-styles')) return;
     const style = document.createElement('style');
     style.id = 'st-menu-flow-styles';
     style.textContent = `
+      :root {
+        --st-bg: #090B0E;
+        --st-panel: #11151C;
+        --st-panel-2: #171C26;
+        --st-ink: #F4F3EE;
+        --st-muted: #939AA8;
+        --st-line: rgba(244, 243, 238, 0.14);
+        --st-line-strong: rgba(244, 243, 238, 0.28);
+        --st-gold: #E8B931;
+        --st-volt: #C6F91F;
+        --st-red: #FF4D4F;
+        --st-font-display: 'Barlow Condensed', 'Arial Narrow', 'Noto Sans JP', sans-serif;
+        --st-font-body: 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+      }
+
       #st-menu-overlay {
         position: fixed;
         inset: 0;
         z-index: 3000;
-        display: flex;
-        align-items: stretch;
-        justify-content: center;
-        background:
-          radial-gradient(120% 90% at 15% 15%, rgba(14, 165, 233, 0.24), transparent 55%),
-          radial-gradient(90% 80% at 85% 85%, rgba(244, 63, 94, 0.2), transparent 55%),
-          linear-gradient(135deg, rgba(6, 11, 22, 0.84), rgba(10, 18, 34, 0.78));
-        backdrop-filter: blur(7px);
-        -webkit-backdrop-filter: blur(7px);
-        color: #f8fafc;
-        font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans JP', sans-serif;
+        color: var(--st-ink);
+        font-family: var(--st-font-body);
         user-select: none;
         -webkit-user-select: none;
-        padding: max(8px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
-          max(8px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
         box-sizing: border-box;
         overflow: hidden;
+        background:
+          repeating-linear-gradient(
+            -45deg,
+            rgba(244, 243, 238, 0.015) 0px,
+            rgba(244, 243, 238, 0.015) 1px,
+            transparent 1px,
+            transparent 16px
+          ),
+          rgba(8, 10, 14, 0.9);
       }
+
+      /* タイトル画面だけは全面暗幕＆ブラーを排し、右側の3D生映像を見せる */
+      #st-menu-overlay[data-screen="title"] {
+        background:
+          linear-gradient(
+            98deg,
+            rgba(8, 10, 14, 0.94) 0%,
+            rgba(8, 10, 14, 0.84) 38%,
+            rgba(8, 10, 14, 0.28) 64%,
+            rgba(8, 10, 14, 0.08) 100%
+          );
+      }
+
       #st-menu-overlay.is-hidden,
       #st-inmatch-menu-btn.is-hidden,
       #st-modal-backdrop.is-hidden {
         display: none !important;
       }
 
-      .st-shell {
+      @keyframes stSlideIn {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .st-enter { animation: stSlideIn 0.22s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+      /* 共通ボタン */
+      .st-btn {
+        appearance: none;
+        border: 1px solid transparent;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 7px;
+        font-family: var(--st-font-display);
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        cursor: pointer;
+        padding: 9px 18px;
+        font-size: 15px;
+        clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
+        transition: transform 0.1s ease, filter 0.12s ease, background 0.12s ease;
+      }
+      .st-btn:active:not(:disabled) { transform: scale(0.97); }
+      .st-btn:disabled { opacity: 0.36; cursor: not-allowed; }
+      .st-btn-sm { padding: 6px 14px; font-size: 13px; }
+      .st-btn-volt { background: var(--st-volt); color: #090B0E; }
+      .st-btn-volt:hover:not(:disabled) { filter: brightness(1.06); }
+      .st-btn-gold { background: var(--st-gold); color: #090B0E; }
+      .st-btn-danger { background: var(--st-red); color: #F4F3EE; }
+      .st-btn-outline {
+        background: rgba(17, 21, 28, 0.85);
+        color: var(--st-ink);
+        border-color: var(--st-line-strong);
+        clip-path: none;
+      }
+      .st-btn-outline:hover:not(:disabled) { border-color: var(--st-gold); color: var(--st-gold); }
+      .st-btn-ghost {
+        background: rgba(244, 243, 238, 0.08);
+        color: var(--st-ink);
+        clip-path: none;
+      }
+      .st-btn-locked-lg {
         width: 100%;
-        max-width: 1080px;
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        min-height: 0;
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--st-muted);
+        border: 1px solid var(--st-line);
+        clip-path: none;
+        padding: 11px 16px;
+      }
+      .st-btn-kickoff {
+        width: 100%;
+        padding: 11px 20px;
+        font-size: 19px;
+        letter-spacing: 0.12em;
       }
 
-      /* Topbar */
-      .st-topbar {
+      .st-flag-svg {
+        width: 28px;
+        height: 19px;
+        display: block;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        flex-shrink: 0;
+      }
+
+      /* ================================================================
+       * 1. TITLE SCREEN
+       * ================================================================ */
+      .st-title-stage {
+        position: relative;
+        width: 100%;
+        height: 100%;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
-        flex-shrink: 0;
-        padding: 4px 2px;
+        padding:
+          max(14px, env(safe-area-inset-top))
+          max(22px, env(safe-area-inset-right))
+          max(44px, calc(env(safe-area-inset-bottom) + 34px))
+          max(24px, env(safe-area-inset-left));
+        box-sizing: border-box;
       }
-      .st-topbar-left, .st-topbar-right {
+
+      .st-title-rail {
+        width: min(410px, 50vw);
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        z-index: 2;
+      }
+
+      .st-title-brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        border-left: 4px solid var(--st-gold);
+        padding-left: 12px;
+      }
+      .st-emblem-box {
+        color: var(--st-gold);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .st-kicker {
+        font-family: var(--st-font-display);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.22em;
+        color: var(--st-gold);
+      }
+      .st-wordmark {
+        margin: 0;
+        font-family: var(--st-font-display);
+        font-size: clamp(32px, 5.2vw, 52px);
+        font-weight: 800;
+        font-style: italic;
+        line-height: 0.92;
+        letter-spacing: 0.02em;
+        color: var(--st-ink);
+      }
+      .st-wordmark span { color: var(--st-volt); }
+
+      .st-nav-stack {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .st-nav-item {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        text-align: left;
+        padding: 11px 16px 11px 14px;
+        background: rgba(17, 21, 28, 0.86);
+        border: 1px solid var(--st-line);
+        border-left: 3px solid var(--st-line-strong);
+        color: var(--st-ink);
+        cursor: pointer;
+        clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+        transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+      }
+      .st-nav-item:hover {
+        transform: translateX(6px);
+        border-left-color: var(--st-gold);
+        background: rgba(25, 31, 42, 0.95);
+      }
+      .st-nav-primary {
+        background: linear-gradient(95deg, #E8B931 0%, #D49B1A 100%);
+        border-color: #F6D365;
+        border-left-color: #090B0E;
+        color: #090B0E;
+      }
+      .st-nav-primary:hover {
+        background: linear-gradient(95deg, #F2C94C 0%, #E8B931 100%);
+        border-left-color: #090B0E;
+      }
+      .st-nav-primary .st-nav-index,
+      .st-nav-primary .st-nav-sub,
+      .st-nav-primary .st-nav-stat { color: rgba(9, 11, 14, 0.78); }
+      .st-nav-item.is-locked { opacity: 0.56; }
+      .st-nav-index {
+        font-family: var(--st-font-display);
+        font-size: 14px;
+        font-weight: 800;
+        color: var(--st-gold);
+        width: 20px;
+      }
+      .st-nav-body {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .st-nav-label {
+        font-family: var(--st-font-display);
+        font-size: clamp(19px, 2.5vw, 24px);
+        font-weight: 800;
+        font-style: italic;
+        letter-spacing: 0.04em;
+        line-height: 1.05;
+      }
+      .st-nav-sub {
+        font-size: 10.5px;
+        color: var(--st-muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        margin-top: 2px;
+      }
+      .st-nav-right {
         display: flex;
         align-items: center;
         gap: 8px;
+        flex-shrink: 0;
       }
-      .st-brand-pill {
+      .st-nav-stat {
+        font-family: var(--st-font-display);
+        font-size: 13px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        color: var(--st-volt);
+      }
+
+      .st-title-foot-actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding-top: 4px;
+        border-top: 1px solid var(--st-line);
+      }
+      .st-record-line {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        font-family: var(--st-font-display);
+        font-size: 12px;
+        letter-spacing: 0.14em;
+        color: var(--st-muted);
+      }
+      .st-record-line strong { font-size: 16px; color: var(--st-ink); }
+      .st-link-danger {
+        background: none;
+        border: none;
+        padding: 3px 0;
+        font-family: var(--st-font-display);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: var(--st-muted);
+        cursor: pointer;
+      }
+      .st-link-danger:hover { color: var(--st-red); }
+
+      /* タイトル画面・右側ライブHUD（3Dコートの視界を塞がないミニマル表示） */
+      .st-title-live-hud {
+        align-self: flex-start;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 8px;
+      }
+      .st-live-badge {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        padding: 4px 12px;
-        border-radius: 999px;
-        background: rgba(15, 23, 42, 0.72);
-        border: 1px solid rgba(56, 189, 248, 0.45);
+        gap: 7px;
+        padding: 4px 10px;
+        background: rgba(9, 11, 14, 0.78);
+        border: 1px solid var(--st-line);
+        font-family: var(--st-font-display);
         font-size: 11px;
-        font-weight: 800;
-        letter-spacing: 0.14em;
-        color: #7dd3fc;
+        font-weight: 700;
+        letter-spacing: 0.16em;
+        color: var(--st-ink);
       }
-      .st-dot {
+      .st-live-dot {
         width: 7px;
         height: 7px;
         border-radius: 50%;
-        background: #38bdf8;
-        box-shadow: 0 0 8px #38bdf8;
+        background: var(--st-red);
       }
-      .st-screen-title {
-        margin: 0;
-        font-size: clamp(16px, 2.6vw, 22px);
-        font-weight: 900;
-        font-style: italic;
-        letter-spacing: 0.05em;
+      .st-regu-card {
+        width: 210px;
+        background: rgba(9, 11, 14, 0.76);
+        border: 1px solid var(--st-line);
+        border-top: 2px solid var(--st-gold);
+        padding: 8px 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
       }
-      .st-screen-title span {
+      .st-regu-card-head {
+        display: flex;
+        justify-content: space-between;
+        font-family: var(--st-font-display);
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        color: var(--st-muted);
+        padding-bottom: 4px;
+        border-bottom: 1px solid var(--st-line);
+      }
+      .st-regu-card-head strong { color: var(--st-volt); }
+      .st-regu-row {
+        display: grid;
+        grid-template-columns: 24px 1fr auto;
+        align-items: center;
+        gap: 6px;
+        font-size: 11.5px;
+      }
+      .st-regu-tag { font-family: var(--st-font-display); font-weight: 800; font-size: 12px; }
+      .st-regu-name { font-weight: 700; }
+      .st-regu-ovr {
+        font-family: var(--st-font-display);
+        font-size: 13px;
+        font-weight: 800;
+        color: var(--st-ink);
+      }
+
+      /* 下部スポーツ中継ティッカー */
+      .st-broadcast-ticker {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 30px;
+        background: rgba(9, 11, 14, 0.94);
+        border-top: 1px solid var(--st-line);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 max(16px, env(safe-area-inset-right)) 0 0;
+        font-family: var(--st-font-display);
         font-size: 12px;
-        color: #38bdf8;
-        font-style: normal;
-        margin-left: 6px;
+        letter-spacing: 0.12em;
       }
-      .st-exp-pill, .st-stat-pill {
+      .st-ticker-tag {
+        height: 100%;
+        display: flex;
+        align-items: center;
+        padding: 0 18px 0 max(16px, env(safe-area-inset-left));
+        background: var(--st-gold);
+        color: #090B0E;
+        font-weight: 800;
+        clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+      }
+      .st-ticker-metrics {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: var(--st-muted);
+      }
+      .st-ticker-metrics strong { color: var(--st-ink); font-size: 14px; }
+      .st-sep { opacity: 0.35; }
+      .st-ticker-right { color: var(--st-muted); font-size: 11px; }
+
+      /* ================================================================
+       * 共通サブ画面ヘッダー・シェル
+       * ================================================================ */
+      .st-page-shell {
+        width: 100%;
+        max-width: 1120px;
+        height: 100%;
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding:
+          max(10px, env(safe-area-inset-top))
+          max(16px, env(safe-area-inset-right))
+          max(10px, env(safe-area-inset-bottom))
+          max(16px, env(safe-area-inset-left));
+        box-sizing: border-box;
+      }
+
+      .st-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--st-line);
+        flex-shrink: 0;
+      }
+      .st-header-left, .st-header-right {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .st-back-btn {
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 4px 11px;
-        border-radius: 999px;
-        background: rgba(15, 23, 42, 0.85);
-        border: 1px solid rgba(250, 204, 21, 0.45);
-        font-size: 12px;
-        font-weight: 800;
-      }
-      .st-exp-label { color: #facc15; letter-spacing: 0.08em; font-size: 10px; }
-      .st-exp-after { color: #34d399; font-size: 11px; }
-      .st-stat-pill { border-color: rgba(148, 163, 184, 0.35); color: #cbd5e1; }
-
-      /* Buttons */
-      .st-btn {
-        appearance: none;
-        border: none;
-        border-radius: 10px;
-        font-weight: 800;
-        letter-spacing: 0.04em;
-        cursor: pointer;
-        padding: 9px 16px;
+        padding: 6px 11px;
+        background: var(--st-panel);
+        border: 1px solid var(--st-line-strong);
+        color: var(--st-ink);
+        font-family: var(--st-font-display);
         font-size: 13px;
-        color: #f8fafc;
-        transition: transform 0.12s ease, filter 0.12s ease, opacity 0.12s ease;
-      }
-      .st-btn:active:not(:disabled) { transform: scale(0.96); }
-      .st-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-      .st-btn-sm { padding: 6px 12px; font-size: 12px; border-radius: 8px; }
-      .st-btn-xs { padding: 4px 9px; font-size: 11px; border-radius: 7px; }
-      .st-btn-lg { width: 100%; padding: 11px 16px; font-size: 14px; }
-      .st-btn-primary {
-        background: linear-gradient(135deg, #0284c7, #2563eb);
-        box-shadow: 0 4px 16px rgba(37, 99, 235, 0.45);
-      }
-      .st-btn-secondary {
-        background: linear-gradient(135deg, #f59e0b, #ea580c);
-        box-shadow: 0 4px 14px rgba(234, 88, 12, 0.38);
-      }
-      .st-btn-confirm {
-        background: linear-gradient(135deg, #10b981, #059669);
-        box-shadow: 0 4px 14px rgba(16, 185, 129, 0.38);
-      }
-      .st-btn-danger {
-        background: linear-gradient(135deg, #ef4444, #b91c1c);
-      }
-      .st-btn-outline {
-        background: rgba(15, 23, 42, 0.65);
-        border: 1px solid rgba(56, 189, 248, 0.55);
-        color: #bae6fd;
-      }
-      .st-btn-ghost {
-        background: rgba(30, 41, 59, 0.72);
-        border: 1px solid rgba(148, 163, 184, 0.3);
-        color: #e2e8f0;
-      }
-      .st-btn-disabled {
-        background: rgba(30, 41, 59, 0.75);
-        color: #94a3b8;
-        border: 1px solid rgba(148, 163, 184, 0.25);
-      }
-
-      /* 1. Title Screen */
-      .st-title-grid {
-        flex: 1;
-        min-height: 0;
-        display: grid;
-        grid-template-columns: 1.05fr 1fr;
-        gap: 18px;
-        align-items: center;
-      }
-      .st-hero-col {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-        padding: 8px 6px;
-      }
-      .st-hero-kicker {
-        font-size: 11px;
         font-weight: 800;
-        letter-spacing: 0.2em;
-        color: #facc15;
-      }
-      .st-hero-title {
-        margin: 0;
-        font-size: clamp(32px, 6.2vw, 60px);
-        line-height: 0.94;
-        font-weight: 900;
-        font-style: italic;
-        letter-spacing: -0.02em;
-        text-shadow: 0 8px 26px rgba(0, 0, 0, 0.55);
-      }
-      .st-hero-title span {
-        color: #38bdf8;
-        text-shadow: 0 0 24px rgba(56, 189, 248, 0.65);
-      }
-      .st-hero-sub {
-        margin: 0;
-        font-size: clamp(11px, 1.5vw, 13px);
-        line-height: 1.5;
-        color: #cbd5e1;
-      }
-      .st-lineup-strip {
-        margin-top: 4px;
-        padding: 8px 10px;
-        border-radius: 12px;
-        background: rgba(15, 23, 42, 0.72);
-        border: 1px solid rgba(148, 163, 184, 0.22);
-      }
-      .st-strip-label {
-        font-size: 10px;
-        font-weight: 800;
-        letter-spacing: 0.14em;
-        color: #94a3b8;
-        margin-bottom: 5px;
-      }
-      .st-strip-chips {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 6px;
-      }
-      .st-mini-chip {
-        display: flex;
-        flex-direction: column;
-        background: rgba(30, 41, 59, 0.65);
-        padding: 4px 8px;
-        border-radius: 7px;
-      }
-      .st-mini-role { font-size: 9px; font-weight: 900; letter-spacing: 0.08em; }
-      .st-mini-name { font-size: 12px; font-weight: 800; color: #f8fafc; }
-
-      .st-menu-col {
-        display: flex;
-        flex-direction: column;
-        gap: 10px;
-      }
-      .st-mode-card {
-        position: relative;
-        text-align: left;
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        border-radius: 14px;
-        padding: 13px 40px 13px 16px;
-        background: rgba(15, 23, 42, 0.8);
-        color: #f8fafc;
+        letter-spacing: 0.1em;
         cursor: pointer;
-        transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
       }
-      .st-mode-card:hover { transform: translateX(4px); }
-      .st-mode-primary {
-        background: linear-gradient(125deg, rgba(2, 132, 199, 0.88), rgba(30, 64, 175, 0.86));
-        border-color: rgba(125, 211, 252, 0.68);
-        box-shadow: 0 8px 24px rgba(2, 132, 199, 0.32);
-      }
-      .st-mode-secondary {
-        background: linear-gradient(125deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.86));
-        border-color: rgba(250, 204, 21, 0.45);
-      }
-      .st-mode-locked {
-        opacity: 0.72;
-        background: rgba(15, 23, 42, 0.65);
-      }
-      .st-mode-badge {
-        display: inline-block;
+      .st-back-btn:hover { border-color: var(--st-gold); color: var(--st-gold); }
+      .st-header-kicker {
+        display: block;
+        font-family: var(--st-font-display);
         font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.18em;
+        color: var(--st-gold);
+      }
+      .st-header-title h2 {
+        margin: 0;
+        font-family: var(--st-font-display);
+        font-size: clamp(19px, 2.8vw, 26px);
         font-weight: 800;
-        letter-spacing: 0.08em;
-        padding: 2px 7px;
-        border-radius: 999px;
-        background: rgba(0, 0, 0, 0.35);
-        color: #fde047;
-        margin-bottom: 4px;
-      }
-      .st-badge-lock { color: #cbd5e1; }
-      .st-mode-title {
-        font-size: clamp(16px, 2.3vw, 21px);
-        font-weight: 900;
         font-style: italic;
-        letter-spacing: 0.03em;
+        line-height: 1;
+        letter-spacing: 0.04em;
       }
-      .st-mode-desc {
-        font-size: 11px;
-        color: #e2e8f0;
-        opacity: 0.88;
-        margin-top: 2px;
+      .st-header-title h2 em {
+        font-style: normal;
+        color: var(--st-volt);
+        font-size: 16px;
+        margin-left: 6px;
       }
-      .st-mode-arrow {
-        position: absolute;
-        right: 14px;
-        top: 50%;
-        transform: translateY(-50%);
-        font-size: 18px;
-        opacity: 0.85;
+      .st-exp-chip {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 7px;
+        padding: 4px 12px;
+        background: var(--st-panel);
+        border: 1px solid rgba(232, 185, 49, 0.45);
+        font-family: var(--st-font-display);
       }
+      .st-exp-chip span { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: var(--st-gold); }
+      .st-exp-chip strong { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+      .st-exp-delta { font-style: normal; font-size: 13px; font-weight: 800; color: var(--st-volt); }
 
-      /* 2. Tour Screen */
-      .st-tour-body {
+      .st-block-label {
+        font-family: var(--st-font-display);
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.16em;
+        color: var(--st-muted);
+      }
+      .st-block-label span { font-family: var(--st-font-body); font-size: 10px; font-weight: 500; }
+
+      /* ================================================================
+       * 2. WORLD TOUR SCREEN
+       * ================================================================ */
+      .st-tour-layout {
         flex: 1;
         min-height: 0;
         display: grid;
         grid-template-columns: 1.35fr 1fr;
         gap: 12px;
       }
-      .st-stage-grid {
+      .st-nation-grid {
         display: grid;
         grid-template-columns: repeat(3, 1fr);
         grid-template-rows: repeat(2, 1fr);
         gap: 8px;
         min-height: 0;
       }
-      .st-stage-card {
+      .st-nation-card {
         position: relative;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
         text-align: left;
-        padding: 9px 10px;
-        border-radius: 12px;
-        background: rgba(15, 23, 42, 0.86);
-        border: 2px solid rgba(148, 163, 184, 0.22);
-        border-top: 4px solid var(--accent);
-        color: #f8fafc;
+        padding: 10px 11px;
+        background: var(--st-panel);
+        border: 1px solid var(--st-line);
+        border-top: 3px solid var(--team-accent);
+        color: var(--st-ink);
         cursor: pointer;
-        transition: transform 0.12s ease, border-color 0.12s ease;
+        transition: border-color 0.12s ease, transform 0.12s ease, background 0.12s ease;
       }
-      .st-stage-card.is-selected {
-        border-color: #38bdf8;
-        box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.35), 0 8px 18px rgba(0, 0, 0, 0.45);
-        transform: translateY(-2px);
+      .st-nation-card:hover { background: var(--st-panel-2); }
+      .st-nation-card.is-selected {
+        background: #1A202C;
+        border-color: var(--st-volt);
+        box-shadow: inset 0 0 0 1px var(--st-volt);
       }
-      .st-stage-card.is-locked {
-        opacity: 0.52;
-        filter: grayscale(0.45);
-      }
-      .st-stage-head {
+      .st-nation-card.is-locked { opacity: 0.45; filter: saturate(0.35); }
+      .st-nation-top {
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 4px;
-        font-size: 10px;
+      }
+      .st-nation-flag-wrap { display: flex; align-items: center; gap: 6px; }
+      .st-nation-num {
+        font-family: var(--st-font-display);
+        font-size: 12px;
         font-weight: 800;
+        color: var(--st-muted);
       }
-      .st-stage-num { color: #94a3b8; }
-      .st-stage-code {
-        padding: 1px 6px;
-        border-radius: 5px;
-        background: var(--accent);
-        color: #fff;
-        text-shadow: 0 1px 2px rgba(0,0,0,0.65);
-      }
-      .st-stage-cleared { color: #34d399; }
-      .st-stage-open { color: #38bdf8; }
-      .st-stage-name {
-        font-size: clamp(12px, 1.55vw, 15px);
-        font-weight: 900;
-        margin-top: 4px;
-      }
-      .st-stage-tag {
-        font-size: 10px;
-        line-height: 1.3;
-        color: #cbd5e1;
-        margin-top: 2px;
-      }
-      .st-stage-stars {
-        font-size: 11px;
-        color: #facc15;
-        letter-spacing: 1px;
-        margin-top: 4px;
-      }
-
-      .st-stage-detail {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        padding: 12px;
-        border-radius: 14px;
-        background: rgba(15, 23, 42, 0.88);
-        border: 1px solid rgba(148, 163, 184, 0.26);
-        overflow-y: auto;
-        min-height: 0;
-      }
-      .st-detail-banner {
-        border-left: 4px solid #38bdf8;
-        padding-left: 10px;
-      }
-      .st-detail-kicker { font-size: 10px; font-weight: 800; color: #94a3b8; letter-spacing: 0.08em; }
-      .st-detail-name { font-size: 18px; font-weight: 900; }
-      .st-detail-style { font-size: 11px; font-weight: 700; color: #fde047; }
-      .st-detail-desc { margin: 0; font-size: 11.5px; line-height: 1.45; color: #cbd5e1; }
-      .st-detail-hint {
-        padding: 6px 9px;
-        border-radius: 8px;
-        background: rgba(56, 189, 248, 0.12);
-        border: 1px solid rgba(56, 189, 248, 0.28);
-        font-size: 11px;
-        color: #e0f2fe;
-      }
-      .st-opp-list { display: flex; flex-direction: column; gap: 4px; }
-      .st-opp-row {
-        display: flex;
+      .st-nation-status {
+        display: inline-flex;
         align-items: center;
-        justify-content: space-between;
-        padding: 4px 8px;
-        border-radius: 7px;
-        background: rgba(30, 41, 59, 0.68);
-        font-size: 11px;
-      }
-      .st-opp-role { font-weight: 900; width: 58px; font-size: 10px; }
-      .st-opp-name { flex: 1; font-weight: 700; }
-      .st-opp-best { color: #cbd5e1; font-size: 11px; }
-      .st-opp-best strong { color: #facc15; }
-      .st-reward-row {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 6px;
-        align-items: center;
-        font-size: 11px;
-        color: #cbd5e1;
-      }
-      .st-reward-row strong { color: #facc15; }
-      .st-unlock-pill {
-        padding: 2px 7px;
-        border-radius: 999px;
-        background: rgba(16, 185, 129, 0.2);
-        border: 1px solid rgba(16, 185, 129, 0.45);
-        color: #6ee7b7;
-        font-size: 10px;
-        font-weight: 700;
-      }
-      .st-detail-cta { margin-top: auto; }
-
-      /* 3. Team & Training Screen */
-      .st-team-body {
-        flex: 1;
-        min-height: 0;
-        display: grid;
-        grid-template-columns: 1fr 1.35fr;
-        gap: 12px;
-      }
-      .st-team-left, .st-team-right {
-        display: flex;
-        flex-direction: column;
-        gap: 8px;
-        padding: 10px 12px;
-        border-radius: 14px;
-        background: rgba(15, 23, 42, 0.88);
-        border: 1px solid rgba(148, 163, 184, 0.25);
-        min-height: 0;
-      }
-      .st-role-slots {
-        display: grid;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 6px;
-        flex-shrink: 0;
-      }
-      .st-role-slot {
-        text-align: left;
-        padding: 7px 8px;
-        border-radius: 10px;
-        background: rgba(30, 41, 59, 0.72);
-        border: 2px solid transparent;
-        color: #f8fafc;
-        cursor: pointer;
-      }
-      .st-role-slot.is-selected {
-        border-color: var(--role-color);
-        background: rgba(30, 41, 59, 0.98);
-      }
-      .st-slot-top { display: flex; justify-content: space-between; font-size: 9px; font-weight: 900; }
-      .st-slot-role { color: var(--role-color); }
-      .st-slot-ovr { color: #facc15; }
-      .st-slot-name { font-size: 13px; font-weight: 900; margin-top: 2px; }
-      .st-slot-arch { font-size: 9px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-      .st-panel-label {
+        gap: 3px;
+        font-family: var(--st-font-display);
         font-size: 10px;
         font-weight: 800;
         letter-spacing: 0.08em;
-        color: #94a3b8;
-        flex-shrink: 0;
       }
-      .st-cand-list {
-        flex: 1;
-        min-height: 0;
-        overflow-y: auto;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        padding-right: 2px;
+      .st-nation-status.is-clear { color: var(--st-volt); }
+      .st-nation-status.is-open { color: var(--st-gold); }
+      .st-nation-status.is-lock { color: var(--st-muted); }
+
+      .st-nation-name {
+        font-size: clamp(13px, 1.6vw, 16px);
+        font-weight: 900;
+        margin-top: 4px;
       }
-      .st-cand-item {
+      .st-nation-tag {
+        font-size: 10px;
+        color: var(--st-muted);
+        line-height: 1.3;
+      }
+      .st-nation-foot {
         display: flex;
         align-items: center;
-        gap: 10px;
-        text-align: left;
-        padding: 8px 10px;
-        border-radius: 10px;
-        background: rgba(30, 41, 59, 0.65);
-        border: 1px solid rgba(148, 163, 184, 0.2);
-        color: #f8fafc;
-        cursor: pointer;
-      }
-      .st-cand-item.is-equipped {
-        border-color: #38bdf8;
-        background: rgba(14, 165, 233, 0.16);
-      }
-      .st-cand-item.is-locked { opacity: 0.5; cursor: not-allowed; }
-      .st-cand-swatch {
-        width: 24px;
-        height: 24px;
-        border-radius: 7px;
-        border: 2px solid #fff;
-        flex-shrink: 0;
-      }
-      .st-cand-name { font-size: 13px; font-weight: 800; }
-      .st-cand-name small { font-size: 10px; color: #cbd5e1; margin-left: 4px; }
-      .st-tag-equipped {
-        display: inline-block;
-        margin-left: 6px;
-        padding: 1px 6px;
-        border-radius: 999px;
-        background: #38bdf8;
-        color: #0f172a;
-        font-size: 9px;
-        font-weight: 900;
-      }
-      .st-cand-sub { font-size: 10.5px; color: #94a3b8; margin-top: 2px; }
-
-      .st-char-header {
-        display: flex;
-        align-items: flex-end;
         justify-content: space-between;
-        gap: 8px;
+        margin-top: 6px;
+        padding-top: 5px;
+        border-top: 1px solid var(--st-line);
       }
-      .st-char-kicker { font-size: 10px; font-weight: 800; color: #38bdf8; letter-spacing: 0.1em; }
-      .st-char-name { font-size: 20px; font-weight: 900; }
-      .st-char-name span { font-size: 12px; color: #cbd5e1; margin-left: 6px; }
-      .st-char-title { font-size: 11px; font-weight: 700; color: #fde047; }
-      .st-char-desc { margin: 0; font-size: 11px; line-height: 1.4; color: #cbd5e1; }
-
-      .st-stat-list {
-        flex: 1;
-        min-height: 0;
-        display: flex;
-        flex-direction: column;
-        justify-content: space-evenly;
-        gap: 6px;
-      }
-      .st-stat-row {
-        display: grid;
-        grid-template-columns: 110px 1fr 68px 86px;
-        align-items: center;
-        gap: 8px;
-      }
-      .st-stat-meta { display: flex; flex-direction: column; }
-      .st-stat-key { font-size: 12px; font-weight: 900; }
-      .st-stat-desc { font-size: 9.5px; color: #94a3b8; }
-      .st-stat-bar-bg {
-        position: relative;
-        height: 10px;
-        border-radius: 999px;
-        background: rgba(30, 41, 59, 0.95);
-        overflow: hidden;
-      }
-      .st-stat-bar-cur {
-        position: absolute;
-        left: 0;
-        top: 0;
-        bottom: 0;
-        border-radius: 999px;
-      }
-      .st-stat-bar-preview {
-        position: absolute;
-        top: 0;
-        bottom: 0;
-        background: #34d399;
-        box-shadow: 0 0 8px #34d399;
-      }
-      .st-stat-nums {
-        text-align: right;
-        font-size: 13px;
-        font-weight: 900;
-        font-variant-numeric: tabular-nums;
-      }
-      .st-stat-arrow { color: #94a3b8; margin: 0 2px; font-size: 10px; }
-      .st-stat-next { color: #34d399; }
-      .st-stat-ctrl {
-        display: flex;
-        gap: 4px;
-        justify-content: flex-end;
-      }
-      .st-step-btn {
-        border: 1px solid rgba(148, 163, 184, 0.35);
-        background: rgba(30, 41, 59, 0.9);
-        color: #f8fafc;
-        border-radius: 7px;
-        padding: 4px 8px;
+      .st-nation-code {
+        font-family: var(--st-font-display);
         font-size: 12px;
         font-weight: 800;
-        cursor: pointer;
-        min-width: 28px;
+        letter-spacing: 0.1em;
+        color: var(--st-ink);
       }
-      .st-step-add {
-        background: rgba(16, 185, 129, 0.22);
-        border-color: rgba(16, 185, 129, 0.55);
-        color: #6ee7b7;
-        min-width: 50px;
+      .st-diff-bars { display: inline-flex; gap: 2px; }
+      .st-diff-bars i {
+        display: block;
+        width: 7px;
+        height: 4px;
+        background: rgba(244, 243, 238, 0.14);
+        transform: skewX(-18deg);
       }
-      .st-step-add small { font-size: 9.5px; opacity: 0.9; margin-left: 2px; }
-      .st-step-btn:disabled { opacity: 0.32; cursor: not-allowed; }
+      .st-diff-bars i.is-on { background: var(--st-gold); }
 
-      .st-upgrade-footer {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        padding-top: 6px;
-        border-top: 1px solid rgba(148, 163, 184, 0.2);
-      }
-      .st-cost-summary { font-size: 11px; color: #cbd5e1; }
-      .st-cost-summary strong { color: #facc15; }
-      .st-upgrade-actions { display: flex; gap: 6px; }
-
-      /* 4. Result Screen */
-      .st-result-shell {
-        align-items: center;
-        justify-content: center;
-      }
-      .st-result-card {
-        width: 100%;
-        max-width: 740px;
-        max-height: 100%;
-        overflow-y: auto;
-        padding: 16px 20px;
-        border-radius: 18px;
-        background: rgba(15, 23, 42, 0.94);
-        border: 2px solid rgba(56, 189, 248, 0.55);
-        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+      /* 右側スカウティングボード */
+      .st-scout-panel {
+        background: var(--st-panel);
+        border: 1px solid var(--st-line);
+        padding: 12px 14px;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 8px;
+        overflow-y: auto;
+        min-height: 0;
       }
-      .st-result-card.is-lose { border-color: rgba(248, 113, 113, 0.55); }
-      .st-result-head {
+      .st-scout-head {
         display: flex;
         align-items: center;
-        justify-content: space-between;
+        gap: 10px;
+        padding-left: 10px;
+        border-left: 4px solid var(--team-accent);
+      }
+      .st-scout-flag-lg .st-flag-svg { width: 42px; height: 28px; }
+      .st-scout-kicker {
+        font-family: var(--st-font-display);
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: var(--st-muted);
+      }
+      .st-scout-title { font-size: 18px; font-weight: 900; line-height: 1.1; }
+      .st-scout-style { font-size: 11px; font-weight: 700; color: var(--st-gold); margin-top: 1px; }
+      .st-scout-desc { margin: 0; font-size: 11.5px; line-height: 1.48; color: #CDD2DC; }
+      .st-scout-hint {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 7px 9px;
+        background: rgba(232, 185, 49, 0.08);
+        border-left: 2px solid var(--st-gold);
+        font-size: 11px;
+        color: var(--st-ink);
+      }
+      .st-hint-tag {
+        font-family: var(--st-font-display);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: var(--st-gold);
+      }
+      .st-scout-block { display: flex; flex-direction: column; gap: 4px; }
+      .st-scout-list { display: flex; flex-direction: column; gap: 4px; }
+      .st-scout-row {
+        display: grid;
+        grid-template-columns: 26px 1fr auto 32px;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 8px;
+        background: var(--st-panel-2);
+        font-size: 11.5px;
+      }
+      .st-scout-role { font-family: var(--st-font-display); font-weight: 800; font-size: 12px; }
+      .st-scout-name { font-weight: 700; }
+      .st-scout-peak { font-family: var(--st-font-display); font-size: 12px; color: var(--st-muted); }
+      .st-scout-peak b { color: var(--st-gold); }
+      .st-scout-ovr {
+        text-align: right;
+        font-family: var(--st-font-display);
+        font-size: 14px;
+        font-weight: 800;
+      }
+      .st-reward-strip {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        padding-top: 4px;
+        border-top: 1px solid var(--st-line);
+      }
+      .st-reward-item {
+        flex: 1;
+        min-width: 110px;
+        display: flex;
+        flex-direction: column;
+        background: var(--st-panel-2);
+        padding: 5px 8px;
+      }
+      .st-reward-item span {
+        font-family: var(--st-font-display);
+        font-size: 9.5px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+        color: var(--st-muted);
+      }
+      .st-reward-item strong { font-size: 11.5px; color: var(--st-gold); }
+      .st-reward-item.is-unlock strong { color: var(--st-volt); }
+      .st-scout-cta { margin-top: auto; padding-top: 4px; }
+
+      /* ================================================================
+       * 3. TEAM & TRAINING SCREEN
+       * ================================================================ */
+      .st-team-layout {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 0.96fr 1.44fr;
         gap: 12px;
       }
-      .st-result-stage { font-size: 11px; font-weight: 800; color: #94a3b8; letter-spacing: 0.1em; }
-      .st-result-verdict {
-        font-size: clamp(26px, 4.5vw, 40px);
-        font-weight: 900;
-        font-style: italic;
-        color: #38bdf8;
+      .st-team-col-left, .st-team-col-right {
+        background: var(--st-panel);
+        border: 1px solid var(--st-line);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        min-height: 0;
+      }
+
+      /* ハーフコート戦術図 */
+      .st-court-box {
+        position: relative;
+        height: 128px;
+        flex-shrink: 0;
+        background: #0D1117;
+        border: 1px solid var(--st-line);
+      }
+      .st-court-label {
+        position: absolute;
+        top: 3px;
+        left: 7px;
+        font-family: var(--st-font-display);
+        font-size: 9.5px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: var(--st-muted);
+        pointer-events: none;
+      }
+      .st-court-svg { width: 100%; height: 100%; display: block; }
+      .st-court-node {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 8px 4px 5px;
+        background: rgba(17, 21, 28, 0.94);
+        border: 1px solid var(--st-line-strong);
+        color: var(--st-ink);
+        cursor: pointer;
+        transition: border-color 0.12s ease, transform 0.12s ease;
+      }
+      .st-court-node:hover { border-color: var(--role-color); }
+      .st-court-node.is-selected {
+        border-color: var(--role-color);
+        background: #1B2230;
+        box-shadow: 0 0 0 1px var(--role-color);
+        transform: translate(-50%, -50%) scale(1.04);
+      }
+      .st-node-killer { left: 26%; top: 38%; }
+      .st-node-feeder { left: 74%; top: 38%; }
+      .st-node-tekong { left: 50%; top: 76%; }
+      .st-node-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        background: var(--role-color);
+        color: #090B0E;
+        font-family: var(--st-font-display);
+        font-size: 12px;
+        font-weight: 800;
+      }
+      .st-node-info {
+        display: flex;
+        flex-direction: column;
+        text-align: left;
         line-height: 1.05;
       }
-      .st-result-card.is-lose .st-result-verdict { color: #f87171; }
-      .st-result-sets { text-align: right; }
-      .st-sets-big { font-size: 28px; font-weight: 900; letter-spacing: 0.06em; }
-      .st-sets-history { display: flex; gap: 10px; font-size: 11px; color: #cbd5e1; justify-content: flex-end; }
-      .st-unlock-stack { display: flex; flex-direction: column; gap: 5px; }
-      .st-unlock-banner {
-        padding: 6px 12px;
-        border-radius: 9px;
-        background: rgba(16, 185, 129, 0.18);
-        border: 1px solid rgba(16, 185, 129, 0.55);
-        font-size: 12px;
-        color: #a7f3d0;
+      .st-node-info strong { font-size: 11px; font-weight: 900; }
+      .st-node-info em {
+        font-style: normal;
+        font-family: var(--st-font-display);
+        font-size: 10px;
+        font-weight: 700;
+        color: var(--st-gold);
       }
-      .st-unlock-char {
-        background: rgba(56, 189, 248, 0.18);
-        border-color: rgba(56, 189, 248, 0.55);
-        color: #bae6fd;
-      }
-      .st-unlock-champ {
-        background: rgba(250, 204, 21, 0.22);
-        border-color: rgba(250, 204, 21, 0.65);
-        color: #fef08a;
-      }
-      .st-result-grid {
-        display: grid;
-        grid-template-columns: 1fr 1fr;
-        gap: 10px;
-      }
-      .st-res-box {
-        padding: 10px 12px;
-        border-radius: 12px;
-        background: rgba(30, 41, 59, 0.72);
+
+      /* 候補選手リスト */
+      .st-roster-wrap {
+        flex: 1;
+        min-height: 0;
         display: flex;
         flex-direction: column;
         gap: 5px;
       }
-      .st-res-box-title {
-        font-size: 10px;
-        font-weight: 900;
-        letter-spacing: 0.12em;
-        color: #94a3b8;
-        margin-bottom: 2px;
+      .st-roster-list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
       }
-      .st-res-kv {
+      .st-roster-item {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        text-align: left;
+        padding: 7px 9px;
+        background: var(--st-panel-2);
+        border: 1px solid var(--st-line);
+        color: var(--st-ink);
+        cursor: pointer;
+      }
+      .st-roster-item.is-equipped {
+        border-color: var(--st-volt);
+        background: rgba(198, 249, 31, 0.08);
+      }
+      .st-roster-item.is-locked { opacity: 0.45; cursor: not-allowed; }
+      .st-kit-chip {
+        width: 14px;
+        height: 28px;
+        border-bottom: 5px solid #fff;
+        flex-shrink: 0;
+      }
+      .st-roster-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .st-roster-name { font-size: 12.5px; font-weight: 900; display: flex; align-items: center; gap: 5px; }
+      .st-roster-name small { font-size: 10px; font-weight: 500; color: var(--st-muted); }
+      .st-in-badge {
+        padding: 1px 5px;
+        background: var(--st-volt);
+        color: #090B0E;
+        font-family: var(--st-font-display);
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+      }
+      .st-roster-sub {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font-size: 10px;
+        color: var(--st-muted);
+        margin-top: 2px;
+      }
+      .st-roster-ovr {
+        font-family: var(--st-font-display);
+        font-size: 18px;
+        font-weight: 800;
+        color: var(--st-gold);
+      }
+
+      /* 右側：選手詳細＋レーダーチャート＋能力強化 */
+      .st-profile-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding-bottom: 7px;
+        border-bottom: 1px solid var(--st-line);
+      }
+      .st-profile-role {
+        font-family: var(--st-font-display);
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+      }
+      .st-profile-name {
+        font-family: var(--st-font-display);
+        font-size: 24px;
+        font-weight: 800;
+        line-height: 1.05;
+        letter-spacing: 0.03em;
+      }
+      .st-profile-name span {
+        font-family: var(--st-font-body);
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--st-muted);
+        margin-left: 6px;
+      }
+      .st-profile-bio { font-size: 10.5px; color: #C2C7D1; margin-top: 2px; }
+      .st-ovr-box {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        padding: 3px 10px;
+        background: var(--st-panel-2);
+        border-right: 3px solid var(--st-gold);
+        flex-shrink: 0;
+      }
+      .st-ovr-box span {
+        font-family: var(--st-font-display);
+        font-size: 10px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: var(--st-muted);
+      }
+      .st-ovr-box strong {
+        font-family: var(--st-font-display);
+        font-size: 26px;
+        font-weight: 800;
+        line-height: 0.95;
+      }
+      .st-ovr-box strong em {
+        font-style: normal;
+        font-size: 15px;
+        color: var(--st-volt);
+        margin-left: 2px;
+      }
+
+      .st-training-grid {
+        flex: 1;
+        min-height: 0;
+        display: grid;
+        grid-template-columns: 185px 1fr;
+        gap: 10px;
+        align-items: center;
+      }
+      .st-radar-wrap {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 100%;
+        background: #0D1117;
+        border: 1px solid var(--st-line);
+      }
+      .st-radar-svg { width: 100%; max-height: 178px; display: block; }
+      .st-radar-poly { transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+
+      .st-train-list {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        gap: 7px;
+      }
+      .st-train-row {
+        display: grid;
+        grid-template-columns: 82px 1fr 48px 86px;
+        align-items: center;
+        gap: 7px;
+      }
+      .st-train-key-col { display: flex; flex-direction: column; line-height: 1.1; }
+      .st-train-key {
+        font-family: var(--st-font-display);
+        font-size: 14px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+      }
+      .st-train-desc { font-size: 9px; color: var(--st-muted); }
+      .st-train-bar {
+        position: relative;
+        height: 7px;
+        background: rgba(244, 243, 238, 0.1);
+        overflow: hidden;
+      }
+      .st-train-bar-cur { position: absolute; left: 0; top: 0; bottom: 0; }
+      .st-train-bar-add { position: absolute; top: 0; bottom: 0; background: var(--st-volt); }
+      .st-train-val {
+        text-align: right;
+        font-family: var(--st-font-display);
+        font-size: 16px;
+        font-weight: 800;
+        font-variant-numeric: tabular-nums;
+      }
+      .st-train-next { font-style: normal; font-size: 12px; color: var(--st-volt); margin-left: 2px; }
+      .st-train-btns { display: flex; justify-content: flex-end; gap: 4px; }
+      .st-qty-btn {
+        background: var(--st-panel-2);
+        border: 1px solid var(--st-line-strong);
+        color: var(--st-ink);
+        font-family: var(--st-font-display);
+        font-size: 13px;
+        font-weight: 800;
+        padding: 3px 7px;
+        min-width: 26px;
+        cursor: pointer;
+      }
+      .st-qty-btn.is-add {
+        border-color: rgba(198, 249, 31, 0.5);
+        color: var(--st-volt);
+        min-width: 52px;
+      }
+      .st-qty-btn.is-add small { font-size: 10px; opacity: 0.85; margin-left: 3px; color: var(--st-ink); }
+      .st-qty-btn:disabled { opacity: 0.28; cursor: not-allowed; }
+
+      .st-train-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding-top: 7px;
+        border-top: 1px solid var(--st-line);
+      }
+      .st-train-cost { font-size: 11px; color: var(--st-muted); }
+      .st-train-cost strong { color: var(--st-gold); font-family: var(--st-font-display); font-size: 14px; }
+      .st-train-actions { display: flex; gap: 6px; }
+
+      /* ================================================================
+       * 4. RESULT SCREEN（中継フルタイムボード）
+       * ================================================================ */
+      .st-result-stage {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 12px;
+        box-sizing: border-box;
+      }
+      .st-result-board {
+        width: 100%;
+        max-width: 760px;
+        max-height: 100%;
+        overflow-y: auto;
+        background: var(--st-panel);
+        border: 1px solid var(--st-line-strong);
+        border-top: 4px solid var(--st-volt);
+        padding: 16px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .st-result-board.is-lose { border-top-color: var(--st-red); }
+      .st-res-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--st-line);
+      }
+      .st-res-kicker {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-family: var(--st-font-display);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: var(--st-muted);
+      }
+      .st-res-verdict {
+        font-family: var(--st-font-display);
+        font-size: clamp(32px, 5vw, 48px);
+        font-weight: 800;
+        font-style: italic;
+        line-height: 0.94;
+        color: var(--st-volt);
+        margin-top: 4px;
+      }
+      .st-result-board.is-lose .st-res-verdict { color: var(--st-red); }
+      .st-res-scorebox { text-align: right; }
+      .st-res-sets {
+        font-family: var(--st-font-display);
+        font-size: 38px;
+        font-weight: 800;
+        line-height: 1;
+      }
+      .st-res-sets span { color: var(--st-muted); margin: 0 5px; }
+      .st-res-setlist { display: flex; gap: 6px; justify-content: flex-end; margin-top: 4px; }
+      .st-set-pill {
+        padding: 2px 7px;
+        background: var(--st-panel-2);
+        font-family: var(--st-font-display);
+        font-size: 11px;
+        color: var(--st-muted);
+      }
+      .st-set-pill b { color: var(--st-ink); }
+
+      .st-unlock-stack { display: flex; flex-direction: column; gap: 5px; }
+      .st-unlock-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 10px;
+        background: rgba(198, 249, 31, 0.1);
+        border-left: 3px solid var(--st-volt);
+        font-size: 12px;
+      }
+      .st-unlock-row.is-champ {
+        background: rgba(232, 185, 49, 0.14);
+        border-left-color: var(--st-gold);
+      }
+      .st-unlock-icon { color: var(--st-volt); display: flex; }
+      .st-unlock-row.is-champ .st-unlock-icon { color: var(--st-gold); }
+
+      .st-res-columns {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .st-res-panel {
+        background: var(--st-panel-2);
+        border: 1px solid var(--st-line);
+        padding: 10px 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .st-kv {
         display: flex;
         justify-content: space-between;
         font-size: 12px;
-        color: #cbd5e1;
+        color: #CBD1DC;
       }
-      .st-res-gold strong { color: #facc15; }
-      .st-res-total {
+      .st-kv strong { font-family: var(--st-font-display); font-size: 15px; color: var(--st-ink); }
+      .st-kv.is-gold strong { color: var(--st-gold); }
+      .st-res-total-line {
         margin-top: 4px;
-        padding-top: 5px;
-        border-top: 1px solid rgba(148, 163, 184, 0.25);
+        padding-top: 6px;
+        border-top: 1px solid var(--st-line-strong);
         display: flex;
         justify-content: space-between;
+        align-items: baseline;
+        font-family: var(--st-font-display);
         font-size: 14px;
-        font-weight: 900;
-        color: #facc15;
+        font-weight: 800;
+        color: var(--st-volt);
       }
-      .st-res-balance { text-align: right; font-size: 11px; color: #94a3b8; }
-      .st-result-actions {
+      .st-res-total-line strong { font-size: 20px; }
+      .st-res-wallet {
+        text-align: right;
+        font-family: var(--st-font-display);
+        font-size: 11px;
+        letter-spacing: 0.1em;
+        color: var(--st-muted);
+      }
+      .st-res-actions {
         display: flex;
         justify-content: flex-end;
         gap: 8px;
@@ -1859,24 +2606,33 @@ export class MenuFlow {
         top: max(10px, env(safe-area-inset-top));
         left: max(12px, env(safe-area-inset-left));
         z-index: 2400;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
         padding: 6px 12px;
-        border-radius: 9px;
-        border: 1px solid rgba(148, 163, 184, 0.4);
-        background: rgba(15, 23, 42, 0.72);
-        color: #e2e8f0;
-        font-size: 11px;
+        background: rgba(9, 11, 14, 0.82);
+        border: 1px solid var(--st-line-strong);
+        border-left: 3px solid var(--st-gold);
+        color: var(--st-ink);
+        font-family: var(--st-font-display);
+        font-size: 13px;
         font-weight: 800;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.12em;
         cursor: pointer;
-        backdrop-filter: blur(4px);
+      }
+      .st-burger {
+        width: 11px;
+        height: 7px;
+        border-top: 2px solid var(--st-gold);
+        border-bottom: 2px solid var(--st-gold);
       }
 
-      /* 確認モーダル */
+      /* モーダル・トースト */
       #st-modal-backdrop {
         position: fixed;
         inset: 0;
         z-index: 4000;
-        background: rgba(2, 6, 23, 0.74);
+        background: rgba(5, 7, 10, 0.8);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -1884,50 +2640,66 @@ export class MenuFlow {
       }
       .st-modal-card {
         width: 100%;
-        max-width: 380px;
-        padding: 18px;
-        border-radius: 14px;
-        background: #0f172a;
-        border: 1px solid rgba(148, 163, 184, 0.35);
-        color: #f8fafc;
-        box-shadow: 0 18px 40px rgba(0, 0, 0, 0.6);
+        max-width: 390px;
+        padding: 18px 20px;
+        background: var(--st-panel);
+        border: 1px solid var(--st-line-strong);
+        border-top: 3px solid var(--st-red);
+        color: var(--st-ink);
       }
-      .st-modal-title { font-size: 15px; font-weight: 900; margin-bottom: 6px; }
-      .st-modal-desc { font-size: 12px; color: #cbd5e1; line-height: 1.5; margin-bottom: 14px; }
+      .st-modal-kicker {
+        font-family: var(--st-font-display);
+        font-size: 10.5px;
+        font-weight: 800;
+        letter-spacing: 0.18em;
+        color: var(--st-red);
+      }
+      .st-modal-title {
+        font-family: var(--st-font-display);
+        font-size: 22px;
+        font-weight: 800;
+        margin: 2px 0 6px;
+      }
+      .st-modal-desc { font-size: 12px; line-height: 1.5; color: #C2C7D1; margin-bottom: 16px; }
       .st-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-      /* トースト通知 */
       #st-menu-toast {
         position: fixed;
-        bottom: 16px;
-        left: 50%;
-        transform: translate(-50%, 16px);
+        bottom: 38px;
+        right: 20px;
         z-index: 4500;
-        padding: 8px 16px;
-        border-radius: 999px;
-        background: rgba(15, 23, 42, 0.94);
-        border: 1px solid #38bdf8;
-        color: #f8fafc;
-        font-size: 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 16px 9px 12px;
+        background: var(--st-panel);
+        border: 1px solid var(--st-line-strong);
+        color: var(--st-ink);
+        font-family: var(--st-font-display);
+        font-size: 14px;
         font-weight: 800;
+        letter-spacing: 0.08em;
         opacity: 0;
         pointer-events: none;
-        transition: opacity 0.2s ease, transform 0.2s ease;
+        transform: translateX(16px);
+        transition: opacity 0.18s ease, transform 0.18s ease;
       }
-      #st-menu-toast.is-visible {
-        opacity: 1;
-        transform: translate(-50%, 0);
-      }
+      #st-menu-toast.is-visible { opacity: 1; transform: translateX(0); }
+      .st-toast-bar { width: 4px; height: 16px; display: block; }
 
-      /* 小型スマホ横持ち向けコンパクト調整（高さ430px以下） */
+      /* スマホ横持ち小型画面（高さ430px以下）最適化 */
       @media (max-height: 430px) {
-        .st-shell { gap: 6px; }
-        .st-mode-card { padding: 9px 34px 9px 12px; }
-        .st-stage-card { padding: 6px 8px; }
-        .st-stage-detail { padding: 9px; gap: 5px; }
-        .st-team-left, .st-team-right { padding: 8px 10px; gap: 5px; }
-        .st-stat-row { grid-template-columns: 96px 1fr 62px 82px; gap: 6px; }
-        .st-result-card { padding: 12px 14px; gap: 8px; }
+        .st-title-rail { gap: 10px; }
+        .st-nav-item { padding: 8px 12px; }
+        .st-page-shell { gap: 6px; padding-top: 6px; padding-bottom: 6px; }
+        .st-header { padding-bottom: 5px; }
+        .st-nation-card { padding: 7px 8px; }
+        .st-scout-panel { padding: 9px 11px; gap: 5px; }
+        .st-court-box { height: 102px; }
+        .st-training-grid { grid-template-columns: 150px 1fr; gap: 8px; }
+        .st-radar-svg { max-height: 148px; }
+        .st-train-row { grid-template-columns: 74px 1fr 44px 80px; gap: 5px; }
+        .st-result-board { padding: 12px 14px; gap: 8px; }
       }
     `;
     document.head.appendChild(style);

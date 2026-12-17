@@ -882,16 +882,17 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
  * ========================================================================== */
 
 function updateMenuBackground(dt) {
-  localState.menuCameraAngle += dt * 0.18;
-  const r = 9.4;
+  localState.menuCameraAngle += dt * 0.14;
+  const r = 8.4;
+  const angle = 0.55 + Math.sin(localState.menuCameraAngle) * 0.42;
   sceneManager.camera.position.set(
-    Math.sin(localState.menuCameraAngle) * r,
-    4.6,
-    Math.cos(localState.menuCameraAngle) * r + 1.2
+    Math.sin(angle) * r,
+    3.45,
+    Math.cos(angle) * r + 1.6
   );
-  sceneManager.camera.lookAt(0, 1.35, 0);
+  // 画面左にタイトルメニューがあるため、注視点を左寄りにして3D選手群を右側へ美しくフレーミング
+  sceneManager.camera.lookAt(-1.6, 1.35, 1.4);
 
-  // 背景の6選手は自然な待機呼吸モーションを継続
   const zeroMove = { x: 0, z: 0, magnitude: 0 };
   playerTeam.update(dt, zeroMove, {
     phase: 'idle',
