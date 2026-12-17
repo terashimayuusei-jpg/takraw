@@ -947,6 +947,8 @@ export class MatchEngine {
       touchCount: nextTouchCount,
       timingQuality,
       timingGrade,
+      aimX: Math.max(-1, Math.min(1, command.aimX ?? 0)),
+      aimZ: Math.max(-1, Math.min(1, command.aimZ ?? 0)), // 追加
       fromJump: isAirborne,
       intentionalOutBias: command.intentionalOutBias || 0,
     };
@@ -987,13 +989,14 @@ export class MatchEngine {
       z: sideSign * Math.max(0.46, Math.abs(sample.z)),
     };
 
-    let traj = createAttackTrajectory(pending.attackType, origin, {
-      aimX: pending.aimX,
-      timingQuality: pending.timingQuality ?? 0.85,
-      targetSide,
-      attackerStats: killerStats,
-    });
-
+    // _launchPendingAttack() 内 createAttackTrajectory 呼び出し
+let traj = createAttackTrajectory(pending.attackType, origin, {
+  aimX: pending.aimX,
+  aimZ: pending.aimZ ?? 0, // 追加
+  timingQuality: pending.timingQuality ?? 0.85,
+  targetSide,
+  attackerStats: killerStats,
+});
     if (pending.intentionalOutBias !== 0) {
       const targetSign = targetSide === 'opponent' ? -1 : 1;
       const outTarget = {

@@ -215,9 +215,6 @@ export function createTossTrajectory(origin, tossData, feederStats = null, sideS
   };
 }
 
-/**
- * 上スワイプサーブ対応：POW（球速・ドライブ）＋ FLX（コース幅・カーブ制御）＋ timingQuality を反映
- */
 export function createServeTrajectory(origin, options = {}) {
   const {
     aimX = 0,
@@ -236,45 +233,39 @@ export function createServeTrajectory(origin, options = {}) {
   const clampedPower = clamp(powerRatio, 0.45, 1);
   const clampedTiming = clamp(timingQuality, 0.45, 1.0);
 
-  // コース幅：FLXとタイミング品質が高いほどサイドライン際まで鋭く狙える
-  const maxWidth = 2.05 + flxNorm * 0.65 + (clampedTiming - 0.5) * 0.28;
-  const targetX = clamp(clampedAim * maxWidth, -2.82, 2.82);
-  const targetZ =
-    sideSign * clamp(3.3 + clampedPower * 2.15 + powNorm * 0.45 + (clampedTiming - 0.5) * 0.35, 3.2, 6.2);
+  // ▼ 肌感調整ポイント1：コース幅（aimX = ±1.0 でサイドラインを少し越える設計）
+  // FLXが低い or タイミングが悪いとブレが増えてラインを割りやすい
+  const aimSpread = (1 - flxNorm * 0.55) * (1.1 - clampedTiming) * 0.55;
+  const aimNoise = (Math.random() * 2 - 1) * aimSpread;
+  const maxWidth = COURT.HALF_WIDTH + 0.38; // ギリギリ攻めるとサイドアウトになる幅
+  const targetX = clamp(clampedAim * maxWidth + aimNoise, -(COURT.HALF_WIDTH + 0.9), COURT.HALF_WIDTH + 0.9);
 
-  // 球速（滞空時間）：POW + FLX + スワイプ威力 + タイミング品質で高速化
+  // ▼ 肌感調整ポイント2：奥行き（powerRatio 0.92以上やタイミングずれでオーバーアウトする）
+  const depthOver = Math.max(0, clampedPower - 0.88) * 5.2; // MAXパワー付近で伸びる
+  const timingOver = (1 - clampedTiming) * 0.95;            // タイミングずれで伸びやすい
+  const rawDepth = 3.35 + clampedPower * 2.95 + powNorm * 0.45 + depthOver + timingOver;
+  const targetZ = sideSign * clamp(rawDepth, 2.8, COURT.HALF_LENGTH + 0.95);
+
+  // ▼ 肌感調整ポイント3：サーブ球速（滞空時間を短縮して高速化：旧 1.48 / 下限 0.72）
   let flightTime =
-    1.48 - (serveSkill * 0.36 + powNorm * 0.1 + clampedPower * 0.2 + (clampedTiming - 0.5) * 0.14);
-  flightTime = clamp(flightTime, 0.72, 1.46);
+    1.12 - (serveSkill * 0.28 + powNorm * 0.08 + clampedPower * 0.24 + (clampedTiming - 0.5) * 0.12);
+  flightTime = clamp(flightTime, 0.48, 1.08);
 
-  // 変化量（ドライブ急降下＋横マグヌスカーブ）
-  const breakIntensity = clamp((serveSkill - 0.48) / 0.52, 0, 1) * (0.65 + clampedTiming * 0.35);
-  const extraGravity = breakIntensity * (1.8 + clampedPower * 2.6);
+  // 変化量（ドライブ急降下＋横カーブ）
+  const breakIntensity = clamp((serveSkill - 0.42) / 0.58, 0, 1) * (0.65 + clampedTiming * 0.35);
+  const extraGravity = breakIntensity * (2.2 + clampedPower * 3.0);
   const curveDir = Math.abs(clampedAim) > 0.15 ? Math.sign(clampedAim) : Math.random() < 0.5 ? 1 : -1;
-  const curveAccelX = curveDir * breakIntensity * (1.35 + clampedPower * 2.1);
+  const curveAccelX = curveDir * breakIntensity * (1.45 + clampedPower * 2.2);
 
-  let traj = createTrajectory(origin, { x: targetX, y: 0, z: targetZ }, flightTime, {
+  // ▼ ネット越え強制回避ループを削除：
+  // タイミングや打点が低く強すぎると、ちゃんとネットに引っかかる（NET_FAULT / NET_CORD）
+  return createTrajectory(origin, { x: targetX, y: 0, z: targetZ }, flightTime, {
     shotType: 'HORSE_SERVE',
     power: Math.round((serverStats?.POW ?? 65) * (0.85 + clampedTiming * 0.2)),
     extraGravity,
     curveAccelX,
   });
-
-  const minClearY = NET.HEIGHT + PHYSICS.BALL_RADIUS + 0.12;
-  for (let i = 0; i < 6; i++) {
-    if (!traj.netCheck.crossesNet || traj.netCheck.yAtNet >= minClearY) break;
-    flightTime += 0.055;
-    traj = createTrajectory(origin, { x: targetX, y: 0, z: targetZ }, flightTime, {
-      shotType: 'HORSE_SERVE',
-      power: Math.round((serverStats?.POW ?? 65) * (0.85 + clampedTiming * 0.2)),
-      extraGravity,
-      curveAccelX,
-    });
-  }
-
-  return traj;
 }
-
 /**
  * 2種アタック（SCISSORS / ROLLING）の軌道生成
  * - POW: 球速（滞空短縮）＆深さ加速

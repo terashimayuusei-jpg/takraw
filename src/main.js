@@ -127,10 +127,20 @@ Object.values(opponentTeam).forEach((athlete) => sceneManager.scene.add(athlete.
 
 // 4. 演出・リーチ定数およびローカル視覚・進行状態
 const REACH = Object.freeze({
-  RECEIVE: 1.95,
-  SERVE_RECEIVE_TAP: 2.85,
+  RECEIVE: 1.15,            // 旧 1.95（アタックレシーブ半径）
+  SERVE_RECEIVE_TAP: 1.55,  // 旧 2.85（サーブレシーブ半径）
   TOSS: 1.95,
   ATTACK: 2.55,
+});
+
+// 手動レシーブのタイミング許容幅（秒）
+const RECEIVE_TIMING = Object.freeze({
+  ATTACK_IMMEDIATE: 0.28,   // ボタンを押して即レシーブ成立する残り時間
+  ATTACK_QUEUE: 0.44,       // 早押しを先行予約として許容する残り時間
+  ATTACK_QUEUE_TTL: 0.2,    // 先行予約の有効時間
+  SERVE_IMMEDIATE: 0.28,    // 旧 0.44
+  SERVE_QUEUE: 0.44,        // 旧 0.72
+  SERVE_QUEUE_TTL: 0.2,     // 旧 0.42
 });
 
 const ATTACK_VFX = Object.freeze({
@@ -157,8 +167,9 @@ const localState = {
   lastScoringAttackType: null,
 
   pendingPlayerToss: null,
-  manualReceiveBoost: 0,
+  queuedAttackReceive: null, // { timer, role, timingQuality, timingGrade }
   queuedServeReceive: null, // { timer, role, timingQuality, timingGrade }
+  lastAimInput: { x: 0, z: 0, holdTimer: 0 }, // ※項目4のアタック打ち分け用
 
   // 得点着弾後の視覚バウンド演出
   bounceActive: false,
@@ -443,66 +454,55 @@ function handlePlayerServeReceiveTap() {
     return;
   }
 
-  // 最も着弾点に近い選手をレシーバー候補に選定
-  const target = snap.trajectory.target;
-  const candidates = ['tekong', 'feeder', 'killer'].map((r) => playerTeam.getAthlete(r));
-  let receiver = playerTeam.getActiveAthlete();
-  let bestDist = Infinity;
-  for (const c of candidates) {
-    const d = Math.hypot(c.position.x - target.x, c.position.z - target.z);
-    if (d < bestDist) {
-      bestDist = d;
-      receiver = c;
-    }
-  }
+  // 操作中キャラを基準にする（3人自動選択を残したい場合は既存の候補ループへ戻す）
+  const receiver = playerTeam.getActiveAthlete();
+  const distBall = Math.hypot(receiver.position.x - snap.ball.x, receiver.position.z - snap.ball.z);
+  const distTarget = Math.hypot(
+    receiver.position.x - snap.trajectory.target.x,
+    receiver.position.z - snap.trajectory.target.z
+  );
+  const bestDist = Math.min(distBall, distTarget);
 
   const flxScale = getFlxWindowScale(receiver.stats);
   const rem = snap.ball.remainingTime;
   const reachLimit = REACH.SERVE_RECEIVE_TAP + receiver.getReceiveReachBonus();
 
-  // 到達不能なほど離れている場合は飛びつきモーションのみ
-  if (bestDist > reachLimit + 0.9) {
+  // 旧コードの `+ 0.9` マージンを削除
+  if (bestDist > reachLimit) {
     receiver.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
     soundFX.playWhoosh(0.42);
-    hud.showCallout('TOO FAR!', 'コースに届かず！', '#f87171', 750);
+    hud.showCallout('TOO FAR!', 'コースに寄りきれていない！', '#f87171', 750);
     return;
   }
 
-  const immediateWindow = 0.44 * flxScale;
-  const queueWindow = 0.72 * flxScale;
+  const immediateWindow = RECEIVE_TIMING.SERVE_IMMEDIATE * flxScale;
+  const queueWindow = RECEIVE_TIMING.SERVE_QUEUE * flxScale;
 
-  if (rem <= immediateWindow && snap.ball.z > -0.4) {
-    const diff = Math.abs(rem - 0.16);
+  if (rem <= immediateWindow && snap.ball.z > -0.2) {
+    const diff = Math.abs(rem - 0.14);
     let timingGrade = 'NORMAL';
-    let timingQuality = 0.68;
-    if (diff <= 0.11 * flxScale) {
+    let timingQuality = 0.65;
+    if (diff <= 0.08 * flxScale) {
       timingGrade = 'PERFECT';
       timingQuality = 1.0;
-    } else if (diff <= 0.24 * flxScale) {
+    } else if (diff <= 0.18 * flxScale) {
       timingGrade = 'GOOD';
-      timingQuality = 0.86;
+      timingQuality = 0.85;
     }
 
     localState.queuedServeReceive = null;
     matchEngine.dispatchAction(
-      {
-        type: 'RECEIVE',
-        team: 'player',
-        role: receiver.role,
-        timingQuality,
-        timingGrade,
-      },
+      { type: 'RECEIVE', team: 'player', role: receiver.role, timingQuality, timingGrade },
       buildActorsSnapshot()
     );
     return;
   }
 
   if (rem <= queueWindow) {
-    // わずかに早いタップは着弾直前の下降圏へ先行予約
     localState.queuedServeReceive = {
-      timer: 0.42,
+      timer: RECEIVE_TIMING.SERVE_QUEUE_TTL,
       role: receiver.role,
-      timingQuality: 0.74,
+      timingQuality: 0.72,
       timingGrade: 'GOOD',
     };
     receiver.triggerAction(ANIM_STATES.RECEIVE, 0.52 * ANIM_DURATION_SCALE, 0, 0);
@@ -510,7 +510,6 @@ function handlePlayerServeReceiveTap() {
     return;
   }
 
-  // 早すぎるタップは空振り
   receiver.triggerAction(ANIM_STATES.RECEIVE, 0.48 * ANIM_DURATION_SCALE, 0, 0);
   soundFX.playWhoosh(0.35);
   hud.showCallout('EARLY!', '引きつけてタップ！', '#fbbf24', 650);
@@ -570,13 +569,19 @@ function handlePlayerAttackButton(attackType) {
   if (Math.min(distToBall, distToSpot) > REACH.ATTACK) return;
 
   const moveVec = inputAdapter.getMoveVector();
+  const useHeld = moveVec.magnitude <= 0.15 && localState.lastAimInput.holdTimer > 0;
+  const aimX = useHeld ? localState.lastAimInput.x : moveVec.x;
+  // W/上入力(z < 0) = 相手コート奥へ(+1)、S/下入力(z > 0) = ネット際手前へ(-1)
+  const aimZ = -(useHeld ? localState.lastAimInput.z : moveVec.z);
+
   matchEngine.dispatchAction(
     {
       type: 'ATTACK',
       team: 'player',
       role: 'killer',
       attackType,
-      aimX: moveVec.x,
+      aimX,
+      aimZ,
       requireJump: true,
     },
     buildActorsSnapshot()
@@ -586,18 +591,80 @@ function handlePlayerAttackButton(attackType) {
 function handlePlayerReceiveButton() {
   if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
-  if (snap.state !== MATCH_STATES.RALLY) return;
+  if (snap.state !== MATCH_STATES.RALLY || !snap.ball || !snap.trajectory) return;
 
-  // 相手サーブ飛来中は画面タップ式サーブレシーブ処理へ委譲（PCキー対応）
+  // 相手サーブ飛来中はサーブレシーブ処理へ委譲
   if (snap.rallyTouchTeam === 'player' && snap.touchCount === 0 && snap.isServeBallInFlight) {
     handlePlayerServeReceiveTap();
     return;
   }
 
   const active = playerTeam.getActiveAthlete();
-  active.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
-  soundFX.playWhoosh(0.45);
-  localState.manualReceiveBoost = 0.3;
+
+  // 自陣1タッチ目以外は空振りモーションのみ
+  if (snap.rallyTouchTeam !== 'player' || snap.touchCount !== 0) {
+    active.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
+    soundFX.playWhoosh(0.42);
+    return;
+  }
+
+  const sample = snap.ball;
+  const distBall = Math.hypot(active.position.x - sample.x, active.position.z - sample.z);
+  const distTarget = Math.hypot(
+    active.position.x - snap.trajectory.target.x,
+    active.position.z - snap.trajectory.target.z
+  );
+  const effReach = REACH.RECEIVE + active.getReceiveReachBonus();
+
+  // 1) 場所が合っていない場合は失敗
+  if (Math.min(distBall, distTarget) > effReach) {
+    active.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
+    soundFX.playWhoosh(0.4);
+    hud.showCallout('OUT OF REACH!', '落下点に入ってレシーブ！', '#f87171', 700);
+    return;
+  }
+
+  // 2) タイミング判定
+  const flxScale = getFlxWindowScale(active.stats);
+  const rem = sample.remainingTime;
+  const immediateWindow = RECEIVE_TIMING.ATTACK_IMMEDIATE * flxScale;
+  const queueWindow = RECEIVE_TIMING.ATTACK_QUEUE * flxScale;
+
+  if ((rem <= immediateWindow || (sample.vy < 0 && sample.y <= 1.35)) && sample.z > 0.05) {
+    const diff = Math.abs(rem - 0.12);
+    let timingGrade = 'NORMAL';
+    let timingQuality = 0.65;
+    if (diff <= 0.07 * flxScale) {
+      timingGrade = 'PERFECT';
+      timingQuality = 1.0;
+    } else if (diff <= 0.16 * flxScale) {
+      timingGrade = 'GOOD';
+      timingQuality = 0.85;
+    }
+
+    localState.queuedAttackReceive = null;
+    matchEngine.dispatchAction(
+      { type: 'RECEIVE', team: 'player', role: active.role, timingQuality, timingGrade },
+      buildActorsSnapshot()
+    );
+    return;
+  }
+
+  if (rem <= queueWindow) {
+    localState.queuedAttackReceive = {
+      timer: RECEIVE_TIMING.ATTACK_QUEUE_TTL,
+      role: active.role,
+      timingQuality: 0.72,
+      timingGrade: 'GOOD',
+    };
+    active.triggerAction(ANIM_STATES.RECEIVE, 0.52 * ANIM_DURATION_SCALE, 0, 0);
+    soundFX.playWhoosh(0.45);
+    return;
+  }
+
+  active.triggerAction(ANIM_STATES.RECEIVE, 0.5 * ANIM_DURATION_SCALE, 0, 0);
+  soundFX.playWhoosh(0.35);
+  hud.showCallout('EARLY!', '引きつけてボタンを押せ！', '#fbbf24', 650);
 }
 
 function handlePlayerBlockButton() {
@@ -1224,50 +1291,52 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
     const active = playerTeam.getActiveAthlete();
     hud.updateDefenseState(Math.abs(active.position.z) < PHYSICS.BLOCK_ZONE_Z, active.role);
 
-    if (sample.z > 0.15 && sample.vy < 0 && sample.y <= 1.15) {
-      const reach = localState.manualReceiveBoost > 0 ? REACH.RECEIVE + 0.55 : REACH.RECEIVE;
-      const candidates = [
-        active,
-        ...['tekong', 'feeder', 'killer']
-          .map((r) => playerTeam.getAthlete(r))
-          .filter((a) => a !== active),
-      ];
+    // 早押し予約がある場合のみ、距離が合っていれば下降圏で消化（自動レシーブは一切しない）
+    if (localState.queuedAttackReceive) {
+      localState.queuedAttackReceive.timer -= dt;
+      const effReach = REACH.RECEIVE + active.getReceiveReachBonus();
+      const distBall = Math.hypot(active.position.x - sample.x, active.position.z - sample.z);
+      const distTarget = Math.hypot(
+        active.position.x - snap.trajectory.target.x,
+        active.position.z - snap.trajectory.target.z
+      );
 
-      for (const candidate of candidates) {
-        const distBall = Math.hypot(candidate.position.x - sample.x, candidate.position.z - sample.z);
-        const distTarget = Math.hypot(
-          candidate.position.x - snap.trajectory.target.x,
-          candidate.position.z - snap.trajectory.target.z
+      if (
+        sample.z > 0.1 &&
+        sample.vy < 0 &&
+        sample.y <= 1.25 &&
+        Math.min(distBall, distTarget) <= effReach
+      ) {
+        const q = localState.queuedAttackReceive;
+        localState.queuedAttackReceive = null;
+        matchEngine.dispatchAction(
+          {
+            type: 'RECEIVE',
+            team: 'player',
+            role: q.role,
+            timingQuality: q.timingQuality,
+            timingGrade: q.timingGrade,
+          },
+          actorsSnapshot
         );
-        const reachBonus = candidate.getReceiveReachBonus();
-        const effReach = (candidate === active ? reach : REACH.RECEIVE * 0.78) + reachBonus;
-        if (distBall <= effReach || distTarget <= effReach) {
-          localState.manualReceiveBoost = 0;
-          matchEngine.dispatchAction(
-            { type: 'RECEIVE', team: 'player', role: candidate.role },
-            actorsSnapshot
-          );
-          return;
-        }
+        return;
+      }
+
+      if (localState.queuedAttackReceive.timer <= 0) {
+        localState.queuedAttackReceive = null;
       }
     }
     return;
   }
 
-  // 2. 自陣2タッチ目（feederへレシーブ球飛来中：スワイプトス or 下降時自動高トス）
+  // 2. 自陣2タッチ目（feederへレシーブ球飛来中：手動スワイプ必須・自動トスなし）
   if (snap.rallyTouchTeam === 'player' && snap.touchCount === 1) {
+    if (!localState.pendingPlayerToss) return; // スワイプ未入力ならトスしない
+
     const feeder = playerTeam.getAthlete('feeder');
     const dist = Math.hypot(feeder.position.x - sample.x, feeder.position.z - sample.z);
-    if (sample.vy < 0 && sample.y <= 1.3 && dist <= REACH.TOSS) {
-      const tossData = localState.pendingPlayerToss || {
-        flightTime: 1.48,
-        peakY: 4.05,
-        heightRatio: 0.9,
-        targetX: 0,
-        targetZ: 0.92,
-        typeLabel: 'HIGH LOB (AUTO)',
-        courseLabel: 'CENTER',
-      };
+    if (sample.vy < 0 && sample.y <= 1.45 && dist <= REACH.TOSS) {
+      const tossData = localState.pendingPlayerToss;
       localState.pendingPlayerToss = null;
       matchEngine.dispatchAction(
         { type: 'TOSS', team: 'player', role: 'feeder', tossData },
@@ -1278,6 +1347,15 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
   }
 
   // 3. 自陣3タッチ目（トス滞空中：横3連 [シザース][ジャンプ][ローリング] HUD更新＆空中ホーミング）
+  // updatePlayerGameplay() 内「3. 自陣3タッチ目」の先頭に追加
+  const rawAim = inputAdapter.getMoveVector();
+  if (rawAim.magnitude > 0.15) {
+  localState.lastAimInput.x = rawAim.x;
+  localState.lastAimInput.z = rawAim.z;
+  localState.lastAimInput.holdTimer = 0.45; // 指を離しても0.45秒は狙いを維持
+  } else if (localState.lastAimInput.holdTimer > 0) {
+  localState.lastAimInput.holdTimer = Math.max(0, localState.lastAimInput.holdTimer - dt);
+  }
   if (snap.rallyTouchTeam === 'player' && snap.touchCount === 2) {
     tpsCamera.updateAttackBallHint(sample);
 
