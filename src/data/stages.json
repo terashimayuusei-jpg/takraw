@@ -26,33 +26,33 @@
       "roster": {
         "tekong": {
           "name": "DAIKI",
-          "stats": { "POW": 54, "JMP": 50, "SPD": 50, "FLX": 56 }
+          "stats": { "POW": 44, "JMP": 40, "SPD": 40, "FLX": 44 }
         },
         "feeder": {
           "name": "YUTA",
-          "stats": { "POW": 48, "JMP": 50, "SPD": 54, "FLX": 58 }
+          "stats": { "POW": 38, "JMP": 40, "SPD": 44, "FLX": 48 }
         },
         "killer": {
           "name": "SHOTA",
-          "stats": { "POW": 56, "JMP": 58, "SPD": 54, "FLX": 52 }
+          "stats": { "POW": 46, "JMP": 48, "SPD": 44, "FLX": 42 }
         }
       },
       "aiProfile": {
         "name": "LOCAL CUP",
-        "reactionDelay": 0.36,
-        "moveSpeedScale": 0.72,
-        "receiveReach": 1.36,
-        "receiveMissRate": 0.25,
-        "highTossPreference": 0.48,
-        "openSpaceAwareness": 0.3,
-        "attackWeights": { "rolling": 0.35, "scissors": 0.65 },
-        "attackErrorRate": 0.14,
-        "blockReadSkill": 0.32,
-        "blockReactionDelay": 0.38,
-        "blockJumpTimingSkill": 0.38,
-        "servePowerRange": [0.52, 0.72],
-        "serveAimSkill": 0.28,
-        "serveWaitDelay": 1.05
+        "reactionDelay": 0.52,
+        "moveSpeedScale": 0.58,
+        "receiveReach": 1.15,
+        "receiveMissRate": 0.36,
+        "highTossPreference": 0.55,
+        "openSpaceAwareness": 0.18,
+        "attackWeights": { "rolling": 0.25, "scissors": 0.75 },
+        "attackErrorRate": 0.22,
+        "blockReadSkill": 0.18,
+        "blockReactionDelay": 0.52,
+        "blockJumpTimingSkill": 0.22,
+        "servePowerRange": [0.42, 0.58],
+        "serveAimSkill": 0.18,
+        "serveWaitDelay": 1.25
       }
     },
     {
@@ -80,33 +80,33 @@
       "roster": {
         "tekong": {
           "name": "HARUTO",
-          "stats": { "POW": 64, "JMP": 62, "SPD": 78, "FLX": 82 }
+          "stats": { "POW": 56, "JMP": 54, "SPD": 64, "FLX": 68 }
         },
         "feeder": {
           "name": "KAI",
-          "stats": { "POW": 56, "JMP": 60, "SPD": 76, "FLX": 86 }
+          "stats": { "POW": 52, "JMP": 54, "SPD": 64, "FLX": 72 }
         },
         "killer": {
           "name": "AKIRA",
-          "stats": { "POW": 68, "JMP": 72, "SPD": 80, "FLX": 88 }
+          "stats": { "POW": 60, "JMP": 62, "SPD": 66, "FLX": 72 }
         }
       },
       "aiProfile": {
         "name": "JAPAN (DIG & CONTROL)",
-        "reactionDelay": 0.22,
-        "moveSpeedScale": 0.86,
-        "receiveReach": 1.66,
-        "receiveMissRate": 0.09,
-        "highTossPreference": 0.34,
-        "openSpaceAwareness": 0.74,
+        "reactionDelay": 0.36,
+        "moveSpeedScale": 0.72,
+        "receiveReach": 1.44,
+        "receiveMissRate": 0.20,
+        "highTossPreference": 0.38,
+        "openSpaceAwareness": 0.52,
         "attackWeights": { "rolling": 0.34, "scissors": 0.66 },
-        "attackErrorRate": 0.05,
-        "blockReadSkill": 0.62,
-        "blockReactionDelay": 0.24,
-        "blockJumpTimingSkill": 0.62,
-        "servePowerRange": [0.64, 0.84],
-        "serveAimSkill": 0.68,
-        "serveWaitDelay": 0.88
+        "attackErrorRate": 0.12,
+        "blockReadSkill": 0.42,
+        "blockReactionDelay": 0.34,
+        "blockJumpTimingSkill": 0.44,
+        "servePowerRange": [0.56, 0.74],
+        "serveAimSkill": 0.48,
+        "serveWaitDelay": 1.02
       }
     },
     {
@@ -134,33 +134,33 @@
       "roster": {
         "tekong": {
           "name": "RIZKY",
-          "stats": { "POW": 72, "JMP": 70, "SPD": 80, "FLX": 78 }
+          "stats": { "POW": 68, "JMP": 66, "SPD": 74, "FLX": 72 }
         },
         "feeder": {
           "name": "DIMAS",
-          "stats": { "POW": 62, "JMP": 68, "SPD": 86, "FLX": 84 }
+          "stats": { "POW": 60, "JMP": 64, "SPD": 80, "FLX": 78 }
         },
         "killer": {
           "name": "BAGAS",
-          "stats": { "POW": 78, "JMP": 82, "SPD": 90, "FLX": 82 }
+          "stats": { "POW": 74, "JMP": 78, "SPD": 84, "FLX": 76 }
         }
       },
       "aiProfile": {
         "name": "INDONESIA (QUICK SCISSORS)",
-        "reactionDelay": 0.18,
-        "moveSpeedScale": 0.91,
-        "receiveReach": 1.6,
-        "receiveMissRate": 0.1,
+        "reactionDelay": 0.26,
+        "moveSpeedScale": 0.82,
+        "receiveReach": 1.50,
+        "receiveMissRate": 0.15,
         "highTossPreference": 0.24,
-        "openSpaceAwareness": 0.85,
+        "openSpaceAwareness": 0.72,
         "attackWeights": { "rolling": 0.24, "scissors": 0.76 },
-        "attackErrorRate": 0.06,
-        "blockReadSkill": 0.66,
-        "blockReactionDelay": 0.2,
-        "blockJumpTimingSkill": 0.64,
-        "servePowerRange": [0.72, 0.9],
-        "serveAimSkill": 0.72,
-        "serveWaitDelay": 0.82
+        "attackErrorRate": 0.08,
+        "blockReadSkill": 0.54,
+        "blockReactionDelay": 0.25,
+        "blockJumpTimingSkill": 0.56,
+        "servePowerRange": [0.68, 0.86],
+        "serveAimSkill": 0.64,
+        "serveWaitDelay": 0.88
       }
     },
     {
@@ -172,7 +172,7 @@
       "teamName": "TAEGEUK WALL",
       "styleTag": "高JMP鉄壁ブロック型",
       "difficulty": 4,
-      "description": "驚異的な跳躍力(JMP 93)と正確な読みでネット上に壁を築く鉄壁ブロック軍団。単調な高トスは完全に叩き落とされる。",
+      "description": "驚異的な跳躍力(JMP 92)と正確な読みでネット上に壁を築く鉄壁ブロック軍団。単調な高トスは完全に叩き落とされる。",
       "tacticalHint": "正面勝負はシャットアウトの危険大！速攻トスで左右に振り、壁を置き去りにしよう。",
       "unlockCharacterId": "minjun",
       "uniform": {
@@ -188,33 +188,33 @@
       "roster": {
         "tekong": {
           "name": "JI-HOON",
-          "stats": { "POW": 78, "JMP": 80, "SPD": 74, "FLX": 78 }
+          "stats": { "POW": 76, "JMP": 78, "SPD": 72, "FLX": 76 }
         },
         "feeder": {
           "name": "SEO-JUN",
-          "stats": { "POW": 68, "JMP": 78, "SPD": 76, "FLX": 82 }
+          "stats": { "POW": 68, "JMP": 76, "SPD": 74, "FLX": 80 }
         },
         "killer": {
           "name": "MIN-JUN",
-          "stats": { "POW": 82, "JMP": 93, "SPD": 78, "FLX": 76 }
+          "stats": { "POW": 82, "JMP": 92, "SPD": 76, "FLX": 76 }
         }
       },
       "aiProfile": {
         "name": "KOREA (IRON BLOCK)",
-        "reactionDelay": 0.16,
-        "moveSpeedScale": 0.88,
-        "receiveReach": 1.62,
-        "receiveMissRate": 0.08,
+        "reactionDelay": 0.21,
+        "moveSpeedScale": 0.86,
+        "receiveReach": 1.58,
+        "receiveMissRate": 0.11,
         "highTossPreference": 0.62,
         "openSpaceAwareness": 0.76,
         "attackWeights": { "rolling": 0.58, "scissors": 0.42 },
-        "attackErrorRate": 0.05,
-        "blockReadSkill": 0.9,
-        "blockReactionDelay": 0.11,
-        "blockJumpTimingSkill": 0.91,
-        "servePowerRange": [0.76, 0.92],
-        "serveAimSkill": 0.76,
-        "serveWaitDelay": 0.8
+        "attackErrorRate": 0.06,
+        "blockReadSkill": 0.86,
+        "blockReactionDelay": 0.13,
+        "blockJumpTimingSkill": 0.88,
+        "servePowerRange": [0.74, 0.90],
+        "serveAimSkill": 0.74,
+        "serveWaitDelay": 0.82
       }
     },
     {
@@ -226,7 +226,7 @@
       "teamName": "HARIMAU MALAYA",
       "styleTag": "高POWフィジカル押切型",
       "difficulty": 5,
-      "description": "世界最強クラスの剛速球サーブと豪快なローリング砲(POW 91)で、浅いブロックごと粉砕するフィジカルの怪物。",
+      "description": "世界最強クラスの剛速球サーブと豪快なローリング砲(POW 92)で、浅いブロックごと粉砕するフィジカルの怪物。",
       "tacticalHint": "剛速球サーブの落下点を素早くタップ！ブロックは高さとタイミングを正面で合わせよう。",
       "unlockCharacterId": "azlan",
       "uniform": {
@@ -242,30 +242,30 @@
       "roster": {
         "tekong": {
           "name": "AZLAN",
-          "stats": { "POW": 92, "JMP": 74, "SPD": 74, "FLX": 84 }
+          "stats": { "POW": 93, "JMP": 76, "SPD": 76, "FLX": 84 }
         },
         "feeder": {
           "name": "FARHAN",
-          "stats": { "POW": 74, "JMP": 74, "SPD": 80, "FLX": 82 }
+          "stats": { "POW": 76, "JMP": 76, "SPD": 80, "FLX": 84 }
         },
         "killer": {
           "name": "SYAHIR",
-          "stats": { "POW": 91, "JMP": 86, "SPD": 80, "FLX": 76 }
+          "stats": { "POW": 92, "JMP": 86, "SPD": 82, "FLX": 78 }
         }
       },
       "aiProfile": {
         "name": "MALAYSIA (POWER & SERVE)",
-        "reactionDelay": 0.15,
-        "moveSpeedScale": 0.92,
+        "reactionDelay": 0.16,
+        "moveSpeedScale": 0.91,
         "receiveReach": 1.64,
         "receiveMissRate": 0.075,
         "highTossPreference": 0.74,
-        "openSpaceAwareness": 0.8,
+        "openSpaceAwareness": 0.82,
         "attackWeights": { "rolling": 0.72, "scissors": 0.28 },
-        "attackErrorRate": 0.055,
-        "blockReadSkill": 0.74,
-        "blockReactionDelay": 0.16,
-        "blockJumpTimingSkill": 0.76,
+        "attackErrorRate": 0.05,
+        "blockReadSkill": 0.76,
+        "blockReactionDelay": 0.15,
+        "blockJumpTimingSkill": 0.78,
         "servePowerRange": [0.86, 1.0],
         "serveAimSkill": 0.86,
         "serveWaitDelay": 0.76
@@ -296,33 +296,33 @@
       "roster": {
         "tekong": {
           "name": "PORNCHAI",
-          "stats": { "POW": 90, "JMP": 84, "SPD": 88, "FLX": 91 }
+          "stats": { "POW": 92, "JMP": 86, "SPD": 90, "FLX": 93 }
         },
         "feeder": {
           "name": "PATTAWEE",
-          "stats": { "POW": 78, "JMP": 82, "SPD": 90, "FLX": 94 }
+          "stats": { "POW": 82, "JMP": 84, "SPD": 92, "FLX": 96 }
         },
         "killer": {
           "name": "SOMCHAI",
-          "stats": { "POW": 94, "JMP": 93, "SPD": 89, "FLX": 91 }
+          "stats": { "POW": 96, "JMP": 95, "SPD": 91, "FLX": 93 }
         }
       },
       "aiProfile": {
         "name": "THAILAND (WORLD CHAMPION)",
-        "reactionDelay": 0.11,
-        "moveSpeedScale": 0.97,
-        "receiveReach": 1.72,
-        "receiveMissRate": 0.04,
+        "reactionDelay": 0.09,
+        "moveSpeedScale": 0.98,
+        "receiveReach": 1.75,
+        "receiveMissRate": 0.03,
         "highTossPreference": 0.56,
-        "openSpaceAwareness": 0.92,
+        "openSpaceAwareness": 0.95,
         "attackWeights": { "rolling": 0.54, "scissors": 0.46 },
-        "attackErrorRate": 0.025,
-        "blockReadSkill": 0.89,
-        "blockReactionDelay": 0.11,
-        "blockJumpTimingSkill": 0.89,
-        "servePowerRange": [0.84, 1.0],
-        "serveAimSkill": 0.9,
-        "serveWaitDelay": 0.72
+        "attackErrorRate": 0.02,
+        "blockReadSkill": 0.92,
+        "blockReactionDelay": 0.09,
+        "blockJumpTimingSkill": 0.92,
+        "servePowerRange": [0.88, 1.0],
+        "serveAimSkill": 0.93,
+        "serveWaitDelay": 0.68
       }
     }
   ]

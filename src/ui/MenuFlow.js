@@ -471,6 +471,34 @@ export class MenuFlow {
    * ======================================================================== */
 
   recordAndShowMatchResult({ stage, snapshot }) {
+    const checkUnlockCondition = (cond) => {
+      if (!cond || cond.type === 'stage_clear') return true;
+
+      const totalConceded = (snapshot.setHistory || []).reduce(
+        (sum, s) => sum + (s.opponent || 0),
+        0
+      );
+      const isStraight = (snapshot.sets?.opponent || 0) === 0;
+      const pStats = snapshot.stats?.player || {};
+
+      switch (cond.type) {
+        case 'max_conceded':
+          return totalConceded <= (cond.value ?? 5);
+        case 'straight_win':
+          return isStraight;
+        case 'min_scissors':
+          return (pStats.scissors || 0) >= (cond.value ?? 5);
+        case 'min_block':
+          return (pStats.block || 0) >= (cond.value ?? 2);
+        case 'min_ace':
+          return (pStats.ace || 0) >= (cond.value ?? 2);
+        case 'royal_dominance':
+          return isStraight && totalConceded <= (cond.maxConceded ?? 10);
+        default:
+          return false;
+      }
+    };
+
     const isWin = snapshot.matchWinner === 'player';
     const stageIdx = Math.max(
       0,
@@ -491,7 +519,7 @@ export class MenuFlow {
     let firstClearBonus = 0;
     let straightBonus = 0;
     let newlyUnlockedStage = null;
-    let newlyUnlockedChar = null;
+    const newlyUnlockedChars = [];
 
     if (isWin) {
       this.saveData.records.wins += 1;
@@ -519,13 +547,16 @@ export class MenuFlow {
         newlyUnlockedStage = this.stages[stageIdx + 1];
       }
 
-      if (
-        stage.unlockCharacterId &&
-        this.charMap.has(stage.unlockCharacterId) &&
-        !this.saveData.unlockedCharacterIds.includes(stage.unlockCharacterId)
-      ) {
-        this.saveData.unlockedCharacterIds.push(stage.unlockCharacterId);
-        newlyUnlockedChar = this.charMap.get(stage.unlockCharacterId);
+      // このステージに紐づく全キャラ（通常クリア枠＋特殊条件枠）を判定
+      const stageUnlockCandidates = this.characters.filter(
+        (c) => c.unlockStageId === stage.id || c.id === stage.unlockCharacterId
+      );
+      for (const ch of stageUnlockCandidates) {
+        if (this.saveData.unlockedCharacterIds.includes(ch.id)) continue;
+        if (checkUnlockCondition(ch.unlockCondition)) {
+          this.saveData.unlockedCharacterIds.push(ch.id);
+          newlyUnlockedChars.push(ch);
+        }
       }
     } else {
       this.saveData.records.losses += 1;
@@ -558,7 +589,7 @@ export class MenuFlow {
         newBalance: this.saveData.exp,
       },
       newlyUnlockedStage,
-      newlyUnlockedChar,
+      newlyUnlockedChars,
       isAllCleared: isWin && stageIdx === this.stages.length - 1,
     };
 
@@ -870,9 +901,11 @@ export class MenuFlow {
     const isSelectedCleared =
       selectedStage && this.saveData.clearedStageIds.includes(selectedStage.id);
     const baseExp = STAGE_BASE_EXP[this.selectedStageIndex] ?? 220;
-    const unlockChar = selectedStage?.unlockCharacterId
-      ? this.charMap.get(selectedStage.unlockCharacterId)
-      : null;
+    const stageUnlockChars = selectedStage
+      ? this.characters.filter(
+          (c) => c.unlockStageId === selectedStage.id || c.id === selectedStage.unlockCharacterId
+        )
+      : [];
 
     const stageRowsHtml = this.stages
       .map((stage, idx) => {
@@ -992,15 +1025,17 @@ export class MenuFlow {
                   <span>WIN REWARD</span>
                   <strong>+${baseExp} EXP${!isSelectedCleared ? ' + FIRST' : ''}</strong>
                 </div>
-                ${
-                  unlockChar
-                    ? `
+                ${stageUnlockChars
+                  .map((ch) => {
+                    const isUnlocked = this.saveData.unlockedCharacterIds.includes(ch.id);
+                    const condLabel = ch.unlockCondition?.label || 'ステージクリア';
+                    return `
                   <div class="st-reward-item is-unlock">
-                    <span>UNLOCK PLAYER</span>
-                    <strong>${unlockChar.name} (${ROLE_META[unlockChar.role].short})</strong>
-                  </div>`
-                    : ''
-                }
+                    <span>${isUnlocked ? 'UNLOCKED' : condLabel}</span>
+                    <strong>${ch.name} (${ROLE_META[ch.role].short})${isUnlocked ? ' ✓' : ''}</strong>
+                  </div>`;
+                  })
+                  .join('')}
               </div>
 
               <div class="st-scout-cta">
@@ -1117,7 +1152,7 @@ export class MenuFlow {
                 ${
                   unlocked
                     ? c.title
-                    : `${svgLock(10)} ${unlockStage ? unlockStage.nameJa : 'ツアー進行'} 撃破で解放`
+                    : `${svgLock(10)} ${c.unlockCondition?.label || `${unlockStage ? unlockStage.nameJa : 'ツアー進行'} 撃破で解放`}`
                 }
               </span>
             </span>
@@ -1365,7 +1400,7 @@ export class MenuFlow {
       snapshot,
       expBreakdown,
       newlyUnlockedStage,
-      newlyUnlockedChar,
+      newlyUnlockedChars = [],
       isAllCleared,
     } = res;
     const ps = snapshot.stats?.player || {};
@@ -1385,11 +1420,12 @@ export class MenuFlow {
         </div>
       `);
     }
-    if (newlyUnlockedChar) {
+    for (const ch of newlyUnlockedChars) {
+      const isSpecial = ch.unlockCondition && ch.unlockCondition.type !== 'stage_clear';
       unlockCards.push(`
         <div class="st-unlock-row is-char">
           <span class="st-unlock-icon">${svgCheck(13)}</span>
-          <span>NEW PLAYER JOINED // <strong>${newlyUnlockedChar.name} (${newlyUnlockedChar.nameJa} / ${ROLE_META[newlyUnlockedChar.role].label})</strong></span>
+          <span>${isSpecial ? 'SPECIAL UNLOCK' : 'NEW PLAYER JOINED'} // <strong>${ch.name} (${ch.nameJa} / ${ROLE_META[ch.role].label})</strong></span>
         </div>
       `);
     }

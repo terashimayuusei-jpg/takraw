@@ -794,12 +794,22 @@ function handleMatchEvent(ev) {
       const throwerRole = ev.throwerRole || 'killer';
       const thrower =
         ev.team === 'player' ? playerTeam.getAthlete(throwerRole) : opponentTeam[throwerRole];
+      const tekong =
+        ev.team === 'player' ? playerTeam.getAthlete('tekong') : opponentTeam.tekong;
       if (thrower) {
-        thrower.triggerAction(ANIM_STATES.TOSS, 0.56 * ANIM_DURATION_SCALE, 0, 0);
+        if (tekong) {
+          thrower.yaw = Math.atan2(
+            tekong.position.x - thrower.position.x,
+            tekong.position.z - thrower.position.z
+          );
+          thrower._syncTransform();
+        }
+        thrower.triggerAction(ANIM_STATES.SERVE_THROW, 0.56 * ANIM_DURATION_SCALE, 0, 0);
       }
       if (isLiveMatch) {
         soundFX.playBallHit('toss', 0.68);
       }
+      // ...以下そのまま
 
       ballRenderer.clearTrail();
       ballRenderer.showLandingRingParts();
@@ -1568,6 +1578,7 @@ function animate() {
 
     // 1. 試合エンジン更新
     matchEngine.update(simDt, actorsSnapshot);
+    
     const snap = matchEngine.getSnapshot();
 
     // 2. ボール描画＆着弾リング更新
@@ -1639,10 +1650,25 @@ function animate() {
       ballTarget: snap.trajectory ? snap.trajectory.target : null,
       tossTarget: snap.tossTarget,
       serveFormation: isServePhase ? matchEngine.getServeFormation('player') : null,
+      
     });
 
     // 5. 相手3人チーム本格CPU思考AI更新
     cpuBrain.update(simDt, snap, actorsSnapshot);
+    if (snap.state === MATCH_STATES.SERVE_WAIT || snap.state === MATCH_STATES.SERVE_TOSS) {
+      const thrower =
+        snap.servingTeam === 'player' ? playerTeam.getAthlete('killer') : opponentTeam.killer;
+      const tekong =
+        snap.servingTeam === 'player' ? playerTeam.getAthlete('tekong') : opponentTeam.tekong;
+
+      if (thrower && tekong) {
+        thrower.yaw = Math.atan2(
+          tekong.position.x - thrower.position.x,
+          tekong.position.z - thrower.position.z
+        );
+        thrower._syncTransform();
+      }
+    }
 
     // 6. 動的TPSカメラ追従
     const activeAthlete = playerTeam.getActiveAthlete();

@@ -459,6 +459,8 @@ export class AthleteModelAdapter {
         return this._computeReceivePose(progress);
       case ANIM_STATES.TOSS:
         return this._computeTossPose(progress);
+      case ANIM_STATES.SERVE_THROW: // ← 追加
+        return this._computeServeThrowPose(progress);
       case ANIM_STATES.TAP:
         return this._computeTapPose(progress);
       case ANIM_STATES.SCISSORS:
@@ -549,35 +551,8 @@ export class AthleteModelAdapter {
     };
   }
 
+  // レシーブ：従来のトスモーションをそのまま適用
   _computeReceivePose(p) {
-    const windup = AthleteModelAdapter._bell(p, 0.0, 0.14, 0.28);
-    const kick = AthleteModelAdapter._bell(p, 0.12, 0.36, 0.92);
-    const lift = Math.sin(THREE.MathUtils.clamp((p - 0.16) / 0.56, 0, 1) * Math.PI);
-
-    return {
-      hipsPos: [0.05 * kick, 0.86 - 0.08 * windup + 0.06 * lift, 0.05 * kick],
-      hipsRot: [-0.08 * kick, -0.26 * kick, -0.14 * kick],
-      spineRot: [0.16 - 0.24 * kick, 0.12 * kick, -0.12 * kick],
-      chestRot: [0.05 - 0.1 * kick, 0.2 * kick, -0.08 * kick],
-      neckRot: [0.08 - 0.12 * kick, -0.14 * kick, 0],
-      headRot: [0.04 - 0.1 * kick, -0.08 * kick, 0],
-
-      shoulderL: [-0.22 + 0.32 * kick, 0.1, 0.22 + 0.78 * kick],
-      elbowL: [-0.62 - 0.25 * kick, 0, 0],
-      shoulderR: [-0.25 - 0.3 * kick, -0.12, -0.22 - 0.72 * kick],
-      elbowR: [-0.58 - 0.2 * kick, 0, 0],
-
-      hipL: [-0.22 - 0.24 * windup + 0.12 * kick, 0.1, 0.08],
-      kneeL: [0.34 + 0.32 * windup - 0.12 * kick, 0, 0],
-      ankleL: [-0.14 - 0.1 * windup, 0, -0.05],
-
-      hipR: [0.22 * windup - 1.24 * kick, -0.82 * kick, -0.44 * kick],
-      kneeR: [0.36 + 0.88 * kick, 0, 0],
-      ankleR: [-0.12 + 0.34 * kick, 0.18 * kick, -0.42 * kick],
-    };
-  }
-
-  _computeTossPose(p) {
     const dip = AthleteModelAdapter._bell(p, 0.0, 0.16, 0.34);
     const scoop = AthleteModelAdapter._bell(p, 0.14, 0.4, 0.94);
     const follow = AthleteModelAdapter._bell(p, 0.34, 0.56, 0.95);
@@ -602,6 +577,73 @@ export class AthleteModelAdapter {
       hipR: [0.16 * dip - 1.48 * scoop, -0.56 * scoop, -0.24 * scoop],
       kneeR: [0.35 + 0.55 * dip + 0.36 * scoop, 0, 0],
       ankleR: [-0.1 + 0.42 * scoop, 0.12 * scoop, -0.26 * scoop],
+    };
+  }
+
+  // トス：脚の側面（インサイド）を上に向けて、下からふわっと掬い上げるモーション
+  // トス：脚の側面（インサイド）を上に向けて、自分の正面（お腹〜胸あたり）まで掬い上げる
+  _computeTossPose(p) {
+    const dip = AthleteModelAdapter._bell(p, 0.0, 0.16, 0.34);
+    const lift = AthleteModelAdapter._bell(p, 0.14, 0.44, 0.92);
+    const hold = AthleteModelAdapter._bell(p, 0.34, 0.56, 0.96);
+
+    return {
+      // 軸足で軽く伸び上がりつつ、骨盤を少し後ろへ傾けて脚を高く上げやすくする
+      hipsPos: [0.06 * lift, 0.87 - 0.09 * dip + 0.09 * lift, 0.02 * lift],
+      hipsRot: [-0.14 * lift, -0.18 * lift, -0.14 * lift],
+      spineRot: [0.14 * dip - 0.16 * lift, 0.12 * lift, -0.1 * lift],
+      chestRot: [0.05 * dip - 0.1 * lift, 0.14 * lift, -0.06 * lift],
+      neckRot: [-0.08 - 0.24 * lift - 0.1 * hold, -0.06 * lift, 0],
+      headRot: [-0.06 - 0.22 * lift - 0.12 * hold, -0.05 * lift, 0],
+
+      // 両腕は外へ広げて片足立ちのバランスを取る
+      shoulderL: [-0.2 - 0.22 * lift, 0.14, 0.24 + 0.68 * lift],
+      elbowL: [-0.55 - 0.2 * lift, 0, 0],
+      shoulderR: [-0.2 + 0.18 * lift, -0.14, -0.24 - 0.58 * lift],
+      elbowR: [-0.52 - 0.18 * lift, 0, 0],
+
+      // 左軸足
+      hipL: [-0.26 - 0.28 * dip + 0.16 * lift, 0.08, 0.06],
+      kneeL: [0.38 + 0.44 * dip - 0.26 * lift, 0, 0],
+      ankleL: [-0.14 - 0.14 * dip + 0.18 * lift, 0, -0.04],
+
+      // 右脚：高く引き上げ(-1.64)＋強く外旋(-1.32)＋膝を深く畳む(+1.32)ことで、
+      // インサイドの面が上を向いたまま自分の正面（お腹〜胸あたり）まで来る
+      hipR: [-0.14 * dip - 1.64 * lift, -1.32 * lift, -0.18 * lift],
+      kneeR: [0.3 + 0.32 * dip + 1.32 * lift, 0, 0],
+      ankleR: [-0.08 + 0.06 * lift, 0.28 * lift, -0.58 * lift],
+    };
+  }
+  // サーブトス（投げ）：少し前かがみ＋やや上目線から、腕を振り上げながら上体を起こす
+  _computeServeThrowPose(p) {
+    const crouch = AthleteModelAdapter._bell(p, 0.0, 0.22, 0.48);
+    const swing = AthleteModelAdapter._bell(p, 0.2, 0.52, 0.96);
+
+    return {
+      hipsPos: [0, 0.89 - 0.1 * crouch + 0.05 * swing, 0.04 * swing],
+      hipsRot: [0.08 * crouch - 0.06 * swing, -0.08 * swing, 0],
+      // 前かがみ(crouch) → 振り上げに合わせて上体を起こす(swing)
+      spineRot: [0.38 * crouch - 0.14 * swing, 0.08 * swing, 0],
+      chestRot: [0.22 * crouch - 0.1 * swing, 0.1 * swing, 0],
+      // 前かがみの段階からやや上を見る（テコン・打点方向を見る）
+      neckRot: [-0.28 * crouch - 0.22 * swing, 0, 0],
+      headRot: [-0.24 * crouch - 0.18 * swing, 0, 0],
+
+      // 左腕：軽く添えてバランス
+      shoulderL: [0.16 * crouch - 0.58 * swing, 0.1, 0.18 + 0.16 * swing],
+      elbowL: [-0.52 - 0.22 * swing, 0, 0],
+      // 右腕（投げ手）：下から前方斜め上へ大きく振り上げる
+      shoulderR: [0.34 * crouch - 1.68 * swing, -0.08, -0.14 - 0.1 * swing],
+      elbowR: [-0.45 * crouch - 0.28 * swing, 0, 0],
+
+      // 両脚：軽く膝を曲げて溜め → 振り上げと同時に伸びる
+      hipL: [-0.24 - 0.34 * crouch + 0.16 * swing, 0.06, 0.05],
+      kneeL: [0.34 + 0.48 * crouch - 0.26 * swing, 0, 0],
+      ankleL: [-0.14 - 0.16 * crouch + 0.12 * swing, 0, -0.04],
+
+      hipR: [-0.24 - 0.34 * crouch + 0.14 * swing, -0.06, -0.05],
+      kneeR: [0.34 + 0.48 * crouch - 0.24 * swing, 0, 0],
+      ankleR: [-0.14 - 0.16 * crouch + 0.12 * swing, 0, 0.04],
     };
   }
 
