@@ -30,16 +30,41 @@ const STAT_META = Object.freeze({
 const STAGE_BASE_EXP = Object.freeze([180, 280, 380, 500, 640, 850, 1200]);
 
 const TITLES = Object.freeze([
-  { id: 'cyber_rookie', name: '電脳の新星', cond: '初期解放', color: '#939AA8' },
-  { id: 'first_win', name: '初陣の蹴撃手', cond: '通算1勝を達成', color: '#38D9A9' },
-  { id: 'rolling_master', name: '空中の支配者', cond: 'ローリング累計15得点', color: '#E8B931' },
-  { id: 'iron_wall', name: '鉄壁の防壁', cond: 'ブロック累計10得点', color: '#60A5FA' },
-  { id: 'ace_server', name: '電光石火のサーブ', cond: 'サービスエース累計10本', color: '#F472B6' },
-  { id: 'shutout_king', name: '無敗の電脳王者', cond: '失点0で試合に勝利', color: '#C6F91F' },
-  { id: 'world_champ', name: '世界制覇の覇者', cond: 'タイ代表（ST.6）を撃破', color: '#F59E0B' },
-  { id: 'galaxy_hero', name: '銀河の守護神', cond: '宇宙からの刺客（ST.7）を撃破', color: '#A855F7' },
-]);
+  // 初期・通算勝利（連勝モード含む）
+  { id: 'cyber_rookie', name: 'はじめまして', cond: '初期解放', color: '#939AA8' },
+  { id: 'win_1', name: '超！新星', cond: '通算1勝を達成', color: '#38D9A9' },
+  { id: 'win_10', name: '10勝', cond: '通算10勝を達成', color: '#38D9A9' },
+  { id: 'win_100', name: '電脳セパの覇王', cond: '通算100勝を達成', color: '#E8B931' },
+  { id: 'win_500', name: '電脳王セパタクロードラゴン', cond: '通算500勝を達成', color: '#C6F91F' },
 
+  // 累計テクニカル（各100得点）
+  { id: 'rolling_100', name: 'ローリンガー', cond: 'ローリング累計100得点', color: '#E8B931' },
+  { id: 'scissors_100', name: 'シザースニキ', cond: 'シザース累計100得点', color: '#FB923C' },
+  { id: 'block_100', name: 'モンブラン', cond: 'ブロック累計100得点', color: '#60A5FA' },
+  { id: 'ace_100', name: 'ビッグサーバー', cond: 'サービスエース累計100本', color: '#F472B6' },
+
+  // ステージ撃破
+  { id: 'world_champ', name: 'タイを統べるもの', cond: 'タイ代表（ST.6）を撃破', color: '#F59E0B' },
+  { id: 'galaxy_hero', name: '宇宙を統べるもの', cond: '宇宙からの刺客（ST.7）を撃破', color: '#A855F7' },
+
+  // 各国ステージ 0失点（完封）勝利
+  { id: 'shutout_stage_1_local', name: '地元最強', cond: 'ST.1（ローカル大会）を0失点で勝利', color: '#2DD4BF' },
+  { id: 'shutout_stage_2_japan', name: '日本特攻', cond: 'ST.2（vs日本）を0失点で勝利', color: '#60A5FA' },
+  { id: 'shutout_stage_3_indonesia', name: '俺＞インドネシア', cond: 'ST.3（vsインドネシア）を0失点で勝利', color: '#F87171' },
+  { id: 'shutout_stage_4_korea', name: '세팍타크로', cond: 'ST.4（vs韓国）を0失点で勝利', color: '#93C5FD' },
+  { id: 'shutout_stage_5_malaysia', name: 'マレーシアの英雄', cond: 'ST.5（vsマレーシア）を0失点で勝利', color: '#FACC15' },
+  { id: 'shutout_stage_6_thailand', name: 'เซปักตะกร้อ', cond: 'ST.6（vsタイ）を0失点で勝利', color: '#C6F91F' },
+  { id: 'shutout_stage_7_alien', name: 'チーター', cond: 'ST.7（vs宇宙からの刺客）を0失点で勝利', color: '#C084FC' },
+
+  // 育成（OVR 100 達成人数）
+  { id: 'ovr100_1', name: '限界突破', cond: 'OVR 100 の選手を1人育成', color: '#FDE047' },
+  { id: 'ovr100_3', name: '最強の三人', cond: 'OVR 100 の選手を3人育成', color: '#F59E0B' },
+  { id: 'ovr100_all', name: 'やりすぎ', cond: '全キャラクターを OVR 100 に育成', color: '#C6F91F' },
+
+  // オンライン対戦（STEP 12 連動）
+  { id: 'online_match_50', name: '電脳', cond: 'オンライン対戦を50試合プレイ', color: '#38BDF8' },
+  { id: 'online_win_50', name: '超！電脳王', cond: 'オンライン対戦で50勝を達成', color: '#F43F5E' },
+]);
 /* ============================================================================
  * カスタムSVGアセット群（絵文字ゼロ・高精細ベクター統一）
  * ============================================================================ */
@@ -323,6 +348,8 @@ export class MenuFlow {
         block: 0,
         ace: 0,
       },
+      shutoutStageIds: [],
+      online: { matches: 0, wins: 0 },
       records: { wins: 0, losses: 0 },
     };
   }
@@ -413,6 +440,13 @@ export class MenuFlow {
         records: {
           wins: Math.max(0, Number(parsed.records?.wins) || 0),
           losses: Math.max(0, Number(parsed.records?.losses) || 0),
+        },
+        shutoutStageIds: Array.isArray(parsed.shutoutStageIds)
+          ? parsed.shutoutStageIds.filter((id) => this.stageMap.has(id))
+          : [],
+        online: {
+          matches: Math.max(0, Number(parsed.online?.matches) || 0),
+          wins: Math.max(0, Number(parsed.online?.wins) || 0),
         },
       };
     } catch {
@@ -528,6 +562,74 @@ export class MenuFlow {
     return TITLES.find((t) => t.id === this.saveData.equippedTitleId) || TITLES[0];
   }
 
+  _evaluateTitles({ stage = null, isWin = false, totalConceded = null } = {}) {
+    if (!Array.isArray(this.saveData.unlockedTitleIds)) {
+      this.saveData.unlockedTitleIds = ['cyber_rookie'];
+    }
+    if (!Array.isArray(this.saveData.shutoutStageIds)) {
+      this.saveData.shutoutStageIds = [];
+    }
+    if (!this.saveData.careerStats) {
+      this.saveData.careerStats = { rolling: 0, scissors: 0, block: 0, ace: 0 };
+    }
+    if (!this.saveData.online) {
+      this.saveData.online = { matches: 0, wins: 0 };
+    }
+
+    // 各国0失点勝利の記録
+    if (isWin && stage && totalConceded === 0 && !this.saveData.shutoutStageIds.includes(stage.id)) {
+      this.saveData.shutoutStageIds.push(stage.id);
+    }
+
+    // OVR 100 達成キャラ数をカウント
+    let ovr100Count = 0;
+    for (const ch of this.characters) {
+      if (this.calcOvr(this.getCharacterEffectiveStats(ch.id)) >= 100) {
+        ovr100Count += 1;
+      }
+    }
+
+    const wins = this.saveData.records?.wins || 0;
+    const cs = this.saveData.careerStats;
+    const on = this.saveData.online;
+    const shutouts = this.saveData.shutoutStageIds;
+
+    const checks = [
+      { id: 'win_1', ok: wins >= 1 },
+      { id: 'win_10', ok: wins >= 10 },
+      { id: 'win_100', ok: wins >= 100 },
+      { id: 'win_500', ok: wins >= 500 },
+      { id: 'rolling_100', ok: cs.rolling >= 100 },
+      { id: 'scissors_100', ok: cs.scissors >= 100 },
+      { id: 'block_100', ok: cs.block >= 100 },
+      { id: 'ace_100', ok: cs.ace >= 100 },
+      { id: 'world_champ', ok: this.saveData.clearedStageIds.includes('stage_6_thailand') },
+      { id: 'galaxy_hero', ok: this.saveData.clearedStageIds.includes('stage_7_alien') },
+      { id: 'shutout_stage_1_local', ok: shutouts.includes('stage_1_local') },
+      { id: 'shutout_stage_2_japan', ok: shutouts.includes('stage_2_japan') },
+      { id: 'shutout_stage_3_indonesia', ok: shutouts.includes('stage_3_indonesia') },
+      { id: 'shutout_stage_4_korea', ok: shutouts.includes('stage_4_korea') },
+      { id: 'shutout_stage_5_malaysia', ok: shutouts.includes('stage_5_malaysia') },
+      { id: 'shutout_stage_6_thailand', ok: shutouts.includes('stage_6_thailand') },
+      { id: 'shutout_stage_7_alien', ok: shutouts.includes('stage_7_alien') },
+      { id: 'ovr100_1', ok: ovr100Count >= 1 },
+      { id: 'ovr100_3', ok: ovr100Count >= 3 },
+      { id: 'ovr100_all', ok: this.characters.length > 0 && ovr100Count >= this.characters.length },
+      { id: 'online_match_50', ok: on.matches >= 50 },
+      { id: 'online_win_50', ok: on.wins >= 50 },
+    ];
+
+    const newlyUnlocked = [];
+    for (const check of checks) {
+      if (check.ok && !this.saveData.unlockedTitleIds.includes(check.id)) {
+        this.saveData.unlockedTitleIds.push(check.id);
+        const def = TITLES.find((t) => t.id === check.id);
+        if (def) newlyUnlocked.push(def);
+      }
+    }
+    return newlyUnlocked;
+  }
+
   getStageByIndex(index) {
     return this.stages[index] || this.stages[0] || null;
   }
@@ -598,7 +700,6 @@ export class MenuFlow {
     let straightBonus = 0;
     let newlyUnlockedStage = null;
     const newlyUnlockedChars = [];
-    const newlyUnlockedTitles = [];
     const cs = this.saveData.careerStats;
     cs.rolling += pStats.rolling || 0;
     cs.scissors += pStats.scissors || 0;
@@ -650,27 +751,10 @@ export class MenuFlow {
 
     const totalExp = earnedBase + techBonus + firstClearBonus + straightBonus;
     const totalConceded = (snapshot.setHistory || []).reduce(
-      (sum, s) => sum + (s.opponent || 0),
+  (sum, s) => sum + (s.opponent || 0),
       0
     );
-    const titleChecks = [
-      { id: 'first_win', ok: this.saveData.records.wins >= 1 },
-      { id: 'rolling_master', ok: cs.rolling >= 15 },
-      { id: 'iron_wall', ok: cs.block >= 10 },
-      { id: 'ace_server', ok: cs.ace >= 10 },
-      { id: 'shutout_king', ok: isWin && totalConceded === 0 },
-      { id: 'world_champ', ok: isWin && stage.id === 'stage_6_thailand' },
-      { id: 'galaxy_hero', ok: isWin && stage.id === 'stage_7_alien' },
-    ];
-    for (const check of titleChecks) {
-      if (check.ok && !this.saveData.unlockedTitleIds.includes(check.id)) {
-        this.saveData.unlockedTitleIds.push(check.id);
-        const def = TITLES.find((t) => t.id === check.id);
-        if (def) newlyUnlockedTitles.push(def);
-      }
-    }
-    this.saveData.exp += totalExp;
-    this._persistSave();
+    const newlyUnlockedTitles = this._evaluateTitles({ stage, isWin, totalConceded });
 
     const nextStage =
       stageIdx + 1 < this.stages.length &&
@@ -1656,6 +1740,13 @@ export class MenuFlow {
           this.saveData.statUpgrades[selectedCharId][k] += this.pendingDeltas[k];
         }
         this.saveData.exp -= cost;
+        const unlockedTitles = this._evaluateTitles();
+        this._persistSave();
+    if (unlockedTitles.length > 0) {
+        this.showToast(`TITLE UNLOCKED: 【${unlockedTitles[0].name}】`, unlockedTitles[0].color);
+        } else {
+        this.showToast(`${selectedChar?.name} UPGRADE SAVED`, '#C6F91F');
+        }
         this.pendingDeltas = this._emptyStatBlock();
         this._persistSave();
         
