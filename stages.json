@@ -1,0 +1,383 @@
+{
+  "version": 2,
+  "stages": [
+    {
+      "id": "stage_1_local",
+      "stageNumber": 1,
+      "countryCode": "LOC",
+      "name": "LOCAL CUP",
+      "nameJa": "地方大会",
+      "teamName": "RIVERSIDE REGU",
+      "styleTag": "入門・バランス型",
+      "difficulty": 1,
+      "description": "市民体育館で開催される登竜門。反応速度は穏やかで、3タッチ連携とタイミング操作の基礎を掴むのに最適。",
+      "tacticalHint": "トスを左右に振り分け、3タッチ目は「ジャンプ」→滞空中に「シザース／ローリング」を決めよう。",
+      "unlockCharacterId": null,
+      "uniform": {
+        "jerseyColor": "#0f766e",
+        "jerseyTrimColor": "#f8fafc",
+        "shortsColor": "#111827",
+        "skinColor": "#d9a680",
+        "hairColor": "#1f1b18",
+        "sockColor": "#f1f5f9",
+        "shoeColor": "#f8fafc",
+        "shoeAccentColor": "#14b8a6"
+      },
+      "roster": {
+        "tekong": {
+          "name": "DAIKI",
+          "stats": { "POW": 44, "JMP": 40, "SPD": 40, "FLX": 44 }
+        },
+        "feeder": {
+          "name": "YUTA",
+          "stats": { "POW": 38, "JMP": 40, "SPD": 44, "FLX": 48 }
+        },
+        "killer": {
+          "name": "SHOTA",
+          "stats": { "POW": 46, "JMP": 48, "SPD": 44, "FLX": 42 }
+        }
+      },
+      "aiProfile": {
+        "name": "LOCAL CUP",
+        "reactionDelay": 0.52,
+        "moveSpeedScale": 0.58,
+        "receiveReach": 1.15,
+        "receiveMissRate": 0.36,
+        "highTossPreference": 0.55,
+        "openSpaceAwareness": 0.18,
+        "attackWeights": { "rolling": 0.25, "scissors": 0.75 },
+        "attackErrorRate": 0.22,
+        "blockReadSkill": 0.18,
+        "blockReactionDelay": 0.52,
+        "blockJumpTimingSkill": 0.22,
+        "servePowerRange": [0.42, 0.58],
+        "serveAimSkill": 0.18,
+        "serveWaitDelay": 1.25
+      }
+    },
+    {
+      "id": "stage_2_japan",
+      "stageNumber": 2,
+      "countryCode": "JPN",
+      "name": "VS JAPAN",
+      "nameJa": "vs 日本代表",
+      "teamName": "JAPAN NATIONAL",
+      "styleTag": "粘り守備＋技巧打ち分け型",
+      "difficulty": 2,
+      "description": "驚異的なレシーブ粘り強さと、高FLXを活かした精密な左右打ち分けで崩してくるテクニカル軍団。",
+      "tacticalHint": "単調な強打は拾われる！速攻トスから逆サイドへ鋭く打ち分けよう。",
+      "unlockCharacterId": "akira",
+      "uniform": {
+        "jerseyColor": "#1e3a8a",
+        "jerseyTrimColor": "#ef4444",
+        "shortsColor": "#0f172a",
+        "skinColor": "#deb08d",
+        "hairColor": "#1c1917",
+        "sockColor": "#f8fafc",
+        "shoeColor": "#f8fafc",
+        "shoeAccentColor": "#ef4444"
+      },
+      "roster": {
+        "tekong": {
+          "name": "HARUTO",
+          "stats": { "POW": 56, "JMP": 54, "SPD": 64, "FLX": 68 }
+        },
+        "feeder": {
+          "name": "KAI",
+          "stats": { "POW": 52, "JMP": 54, "SPD": 64, "FLX": 72 }
+        },
+        "killer": {
+          "name": "AKIRA",
+          "stats": { "POW": 60, "JMP": 62, "SPD": 66, "FLX": 72 }
+        }
+      },
+      "aiProfile": {
+        "name": "JAPAN (DIG & CONTROL)",
+        "reactionDelay": 0.36,
+        "moveSpeedScale": 0.72,
+        "receiveReach": 1.44,
+        "receiveMissRate": 0.20,
+        "highTossPreference": 0.38,
+        "openSpaceAwareness": 0.52,
+        "attackWeights": { "rolling": 0.34, "scissors": 0.66 },
+        "attackErrorRate": 0.12,
+        "blockReadSkill": 0.42,
+        "blockReactionDelay": 0.34,
+        "blockJumpTimingSkill": 0.44,
+        "servePowerRange": [0.56, 0.74],
+        "serveAimSkill": 0.48,
+        "serveWaitDelay": 1.02
+      }
+    },
+    {
+      "id": "stage_3_indonesia",
+      "stageNumber": 3,
+      "countryCode": "INA",
+      "name": "VS INDONESIA",
+      "nameJa": "vs インドネシア代表",
+      "teamName": "GARUDA STRIKERS",
+      "styleTag": "低トス左右振り＋シザース速攻型",
+      "difficulty": 3,
+      "description": "ブロッカーの逆サイドへ低いトスを素早く振り分け、爆発的スピードのシザース速攻を浴びせる機動戦チーム。",
+      "tacticalHint": "低いトスからの速攻はブロックが間に合いにくい。位置取りとレシーブタイミングが鍵！",
+      "unlockCharacterId": "bagas",
+      "uniform": {
+        "jerseyColor": "#dc2626",
+        "jerseyTrimColor": "#ffffff",
+        "shortsColor": "#18181b",
+        "skinColor": "#be8258",
+        "hairColor": "#111111",
+        "sockColor": "#ffffff",
+        "shoeColor": "#ffffff",
+        "shoeAccentColor": "#dc2626"
+      },
+      "roster": {
+        "tekong": {
+          "name": "RIZKY",
+          "stats": { "POW": 68, "JMP": 66, "SPD": 74, "FLX": 72 }
+        },
+        "feeder": {
+          "name": "DIMAS",
+          "stats": { "POW": 60, "JMP": 64, "SPD": 80, "FLX": 78 }
+        },
+        "killer": {
+          "name": "BAGAS",
+          "stats": { "POW": 74, "JMP": 78, "SPD": 84, "FLX": 76 }
+        }
+      },
+      "aiProfile": {
+        "name": "INDONESIA (QUICK SCISSORS)",
+        "reactionDelay": 0.26,
+        "moveSpeedScale": 0.82,
+        "receiveReach": 1.50,
+        "receiveMissRate": 0.15,
+        "highTossPreference": 0.24,
+        "openSpaceAwareness": 0.72,
+        "attackWeights": { "rolling": 0.24, "scissors": 0.76 },
+        "attackErrorRate": 0.08,
+        "blockReadSkill": 0.54,
+        "blockReactionDelay": 0.25,
+        "blockJumpTimingSkill": 0.56,
+        "servePowerRange": [0.68, 0.86],
+        "serveAimSkill": 0.64,
+        "serveWaitDelay": 0.88
+      }
+    },
+    {
+      "id": "stage_4_korea",
+      "stageNumber": 4,
+      "countryCode": "KOR",
+      "name": "VS SOUTH KOREA",
+      "nameJa": "vs 韓国代表",
+      "teamName": "TAEGEUK WALL",
+      "styleTag": "高JMP鉄壁ブロック型",
+      "difficulty": 4,
+      "description": "驚異的な跳躍力(JMP 92)と正確な読みでネット上に壁を築く鉄壁ブロック軍団。単調な高トスは完全に叩き落とされる。",
+      "tacticalHint": "正面勝負はシャットアウトの危険大！速攻トスで左右に振り、壁を置き去りにしよう。",
+      "unlockCharacterId": "minjun",
+      "uniform": {
+        "jerseyColor": "#f1f5f9",
+        "jerseyTrimColor": "#1d4ed8",
+        "shortsColor": "#0f172a",
+        "skinColor": "#e2b896",
+        "hairColor": "#18181b",
+        "sockColor": "#f8fafc",
+        "shoeColor": "#f8fafc",
+        "shoeAccentColor": "#2563eb"
+      },
+      "roster": {
+        "tekong": {
+          "name": "JI-HOON",
+          "stats": { "POW": 76, "JMP": 78, "SPD": 72, "FLX": 76 }
+        },
+        "feeder": {
+          "name": "SEO-JUN",
+          "stats": { "POW": 68, "JMP": 76, "SPD": 74, "FLX": 80 }
+        },
+        "killer": {
+          "name": "MIN-JUN",
+          "stats": { "POW": 82, "JMP": 92, "SPD": 76, "FLX": 76 }
+        }
+      },
+      "aiProfile": {
+        "name": "KOREA (IRON BLOCK)",
+        "reactionDelay": 0.21,
+        "moveSpeedScale": 0.86,
+        "receiveReach": 1.58,
+        "receiveMissRate": 0.11,
+        "highTossPreference": 0.62,
+        "openSpaceAwareness": 0.76,
+        "attackWeights": { "rolling": 0.58, "scissors": 0.42 },
+        "attackErrorRate": 0.06,
+        "blockReadSkill": 0.86,
+        "blockReactionDelay": 0.13,
+        "blockJumpTimingSkill": 0.88,
+        "servePowerRange": [0.74, 0.90],
+        "serveAimSkill": 0.74,
+        "serveWaitDelay": 0.82
+      }
+    },
+    {
+      "id": "stage_5_malaysia",
+      "stageNumber": 5,
+      "countryCode": "MAS",
+      "name": "VS MALAYSIA",
+      "nameJa": "vs マレーシア代表",
+      "teamName": "HARIMAU MALAYA",
+      "styleTag": "高POWフィジカル押切型",
+      "difficulty": 5,
+      "description": "世界最強クラスの剛速球サーブと豪快なローリング砲(POW 92)で、浅いブロックごと粉砕するフィジカルの怪物。",
+      "tacticalHint": "剛速球サーブの落下点を素早くタップ！ブロックは高さとタイミングを正面で合わせよう。",
+      "unlockCharacterId": "azlan",
+      "uniform": {
+        "jerseyColor": "#eab308",
+        "jerseyTrimColor": "#111827",
+        "shortsColor": "#111827",
+        "skinColor": "#b87a52",
+        "hairColor": "#111111",
+        "sockColor": "#facc15",
+        "shoeColor": "#18181b",
+        "shoeAccentColor": "#facc15"
+      },
+      "roster": {
+        "tekong": {
+          "name": "AZLAN",
+          "stats": { "POW": 93, "JMP": 76, "SPD": 76, "FLX": 84 }
+        },
+        "feeder": {
+          "name": "FARHAN",
+          "stats": { "POW": 76, "JMP": 76, "SPD": 80, "FLX": 84 }
+        },
+        "killer": {
+          "name": "SYAHIR",
+          "stats": { "POW": 92, "JMP": 86, "SPD": 82, "FLX": 78 }
+        }
+      },
+      "aiProfile": {
+        "name": "MALAYSIA (POWER & SERVE)",
+        "reactionDelay": 0.16,
+        "moveSpeedScale": 0.91,
+        "receiveReach": 1.64,
+        "receiveMissRate": 0.075,
+        "highTossPreference": 0.74,
+        "openSpaceAwareness": 0.82,
+        "attackWeights": { "rolling": 0.72, "scissors": 0.28 },
+        "attackErrorRate": 0.05,
+        "blockReadSkill": 0.76,
+        "blockReactionDelay": 0.15,
+        "blockJumpTimingSkill": 0.78,
+        "servePowerRange": [0.86, 1.0],
+        "serveAimSkill": 0.86,
+        "serveWaitDelay": 0.76
+      }
+    },
+    {
+      "id": "stage_6_thailand",
+      "stageNumber": 6,
+      "countryCode": "THA",
+      "name": "VS THAILAND",
+      "nameJa": "vs タイ代表（王者）",
+      "teamName": "SIAM CHAMPIONS",
+      "styleTag": "王者・全能力高水準＋読み合い型",
+      "difficulty": 6,
+      "description": "セパタクロー絶対王者。全員が高水準の身体能力と戦術眼を備え、速攻・ローリング・鉄壁ブロックを完璧に使い分ける。",
+      "tacticalHint": "一切の油断が許されない最終決戦。速攻トスからの左右打ち分けで王者の読みを外せ！",
+      "unlockCharacterId": "somchai",
+      "uniform": {
+        "jerseyColor": "#0f172a",
+        "jerseyTrimColor": "#facc15",
+        "shortsColor": "#1e293b",
+        "skinColor": "#c68960",
+        "hairColor": "#141414",
+        "sockColor": "#f8fafc",
+        "shoeColor": "#f8fafc",
+        "shoeAccentColor": "#facc15"
+      },
+      "roster": {
+        "tekong": {
+          "name": "PORNCHAI",
+          "stats": { "POW": 92, "JMP": 86, "SPD": 90, "FLX": 93 }
+        },
+        "feeder": {
+          "name": "PATTAWEE",
+          "stats": { "POW": 82, "JMP": 84, "SPD": 92, "FLX": 96 }
+        },
+        "killer": {
+          "name": "SOMCHAI",
+          "stats": { "POW": 96, "JMP": 95, "SPD": 91, "FLX": 93 }
+        }
+      },
+      "aiProfile": {
+        "name": "THAILAND (WORLD CHAMPION)",
+        "reactionDelay": 0.09,
+        "moveSpeedScale": 0.98,
+        "receiveReach": 1.75,
+        "receiveMissRate": 0.03,
+        "highTossPreference": 0.56,
+        "openSpaceAwareness": 0.95,
+        "attackWeights": { "rolling": 0.54, "scissors": 0.46 },
+        "attackErrorRate": 0.02,
+        "blockReadSkill": 0.92,
+        "blockReactionDelay": 0.09,
+        "blockJumpTimingSkill": 0.92,
+        "servePowerRange": [0.88, 1.0],
+        "serveAimSkill": 0.93,
+        "serveWaitDelay": 0.68
+      }
+    },
+    {
+      "id": "stage_7_alien",
+      "stageNumber": 7,
+      "countryCode": "UFO",
+      "name": "VS GALACTIC INVADERS",
+      "nameJa": "vs 宇宙からの刺客",
+      "teamName": "NEBULA REGU",
+      "styleTag": "EX・超重力異次元ステータス型",
+      "difficulty": 6,
+      "description": "地球王者を下したレグの前に突如現れた未知の生命体。常識外れの跳躍と超高速ローリングでコートを支配する。",
+      "tacticalHint": "正面の力比べは禁物！左右の揺さぶりと完璧なタイミングのブロックで一矢報いよう。",
+      "unlockCharacterId": null,
+      "uniform": {
+        "jerseyColor": "#4c1d95",
+        "jerseyTrimColor": "#22d3ee",
+        "shortsColor": "#09090b",
+        "skinColor": "#6ee7b7",
+        "hairColor": "#a855f7",
+        "sockColor": "#22d3ee",
+        "shoeColor": "#09090b",
+        "shoeAccentColor": "#f472b6"
+      },
+      "roster": {
+        "tekong": {
+          "name": "ZORG-01",
+          "stats": { "POW": 97, "JMP": 94, "SPD": 95, "FLX": 96 }
+        },
+        "feeder": {
+          "name": "LUNA-X",
+          "stats": { "POW": 90, "JMP": 95, "SPD": 98, "FLX": 99 }
+        },
+        "killer": {
+          "name": "OMEGA",
+          "stats": { "POW": 99, "JMP": 99, "SPD": 97, "FLX": 96 }
+        }
+      },
+      "aiProfile": {
+        "name": "GALACTIC INVADERS (EX)",
+        "reactionDelay": 0.07,
+        "moveSpeedScale": 1.0,
+        "receiveReach": 1.82,
+        "receiveMissRate": 0.02,
+        "highTossPreference": 0.5,
+        "openSpaceAwareness": 0.98,
+        "attackWeights": { "rolling": 0.65, "scissors": 0.35 },
+        "attackErrorRate": 0.01,
+        "blockReadSkill": 0.95,
+        "blockReactionDelay": 0.08,
+        "blockJumpTimingSkill": 0.95,
+        "servePowerRange": [0.92, 1.0],
+        "serveAimSkill": 0.96,
+        "serveWaitDelay": 0.62
+      }
+    }
+  ]
+}

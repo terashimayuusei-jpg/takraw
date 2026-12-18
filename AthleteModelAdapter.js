@@ -1,0 +1,1132 @@
+import * as THREE from 'three';
+import { ANIM_STATES } from '../config.js';
+
+/**
+ * 7.5頭身のややリアルな人体プロキシ＋GLB差し替え互換アダプター
+ *
+ * - ローカル前方: +Z（glTF / Mixamo 標準に一致）
+ * - 身長: 約 1.76m（股関節ベース高さ 0.91m）
+ * - 必須アニメーション全9ステートを実装:
+ *   Idle / Run / Receive / Toss / Tap / Scissors / Rolling / Block / Serve
+ */
+export class AthleteModelAdapter {
+  constructor(options = {}) {
+    this.options = {
+      jerseyColor: 0x1d4ed8,
+      jerseyTrimColor: 0xf8fafc,
+      shortsColor: 0x0f172a,
+      skinColor: 0xd8a27c,
+      hairColor: 0x1e1b18,
+      sockColor: 0xf1f5f9,
+      shoeColor: 0xf8fafc,
+      shoeAccentColor: 0xef4444,
+      ...options,
+    };
+
+    this.root = new THREE.Group();
+    this.root.name = 'AthleteModelRoot';
+
+    this._glbModel = null;
+    this._mixer = null;
+    this._actions = new Map();
+    this._currentGlbAction = null;
+
+    this.baseHipHeight = 0.91;
+    this.currentState = ANIM_STATES.IDLE;
+    this._lastUpdateMs = performance.now();
+    this._blendInitialized = false;
+
+    this.bones = {};
+    this._proxyRoot = new THREE.Group();
+    this._proxyRoot.name = 'ProceduralAthleteProxy';
+    this.root.add(this._proxyRoot);
+
+    this._buildProxyRig();
+    this._applyPoseImmediate(this._computePose(ANIM_STATES.IDLE, 0));
+  }
+
+  getJumpElevation() {
+    if (!this.bones.hips) return 0;
+    return Math.max(0, this.bones.hips.position.y - this.baseHipHeight);
+  }
+
+  attachGLB(gltf) {
+    if (this._glbModel) {
+      this.root.remove(this._glbModel);
+    }
+
+    this._proxyRoot.visible = false;
+    this._glbModel = gltf.scene;
+    this._glbModel.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+      }
+    });
+    this.root.add(this._glbModel);
+
+    this._mixer = new THREE.AnimationMixer(this._glbModel);
+    this._actions.clear();
+    if (Array.isArray(gltf.animations)) {
+      for (const clip of gltf.animations) {
+        this._actions.set(clip.name, this._mixer.clipAction(clip));
+      }
+    }
+    this._currentGlbAction = null;
+  }
+
+  setAnimation(state, progress = 0) {
+    const now = performance.now();
+    const dt = Math.min(Math.max((now - this._lastUpdateMs) * 0.001, 0.001), 0.05);
+    this._lastUpdateMs = now;
+
+    const isLoopState = state === ANIM_STATES.IDLE || state === ANIM_STATES.RUN;
+    const normalizedProgress = isLoopState
+      ? ((progress % 1) + 1) % 1
+      : THREE.MathUtils.clamp(progress, 0, 1);
+
+    const stateChanged = state !== this.currentState;
+    this.currentState = state;
+
+    if (this._mixer && this._actions.size > 0) {
+      this._updateGLBAnimation(state, normalizedProgress);
+      return;
+    }
+
+    if (stateChanged && this.bones.hips) {
+      this.bones.hips.rotation.x = AthleteModelAdapter._wrapAngle(this.bones.hips.rotation.x);
+      this.bones.hips.rotation.y = AthleteModelAdapter._wrapAngle(this.bones.hips.rotation.y);
+      this.bones.hips.rotation.z = AthleteModelAdapter._wrapAngle(this.bones.hips.rotation.z);
+    }
+
+    const targetPose = this._computePose(state, normalizedProgress);
+    if (!this._blendInitialized) {
+      this._applyPoseImmediate(targetPose);
+      this._blendInitialized = true;
+      return;
+    }
+
+    const isAcrobaticAction = !isLoopState;
+    const blendRate = isAcrobaticAction ? 38 : 18;
+    const alpha = 1 - Math.exp(-blendRate * dt);
+    const directHipsSpin =
+      state === ANIM_STATES.ROLLING ||
+      state === ANIM_STATES.SCISSORS ||
+      state === ANIM_STATES.SERVE ||
+      state === ANIM_STATES.BLOCK;
+
+    this._lerpPose(targetPose, alpha, directHipsSpin);
+  }
+
+  _updateGLBAnimation(state, progress) {
+    const nextAction = this._actions.get(state) || this._actions.get(ANIM_STATES.IDLE);
+    if (!nextAction) return;
+
+    if (this._currentGlbAction !== nextAction) {
+      if (this._currentGlbAction) {
+        this._currentGlbAction.fadeOut(0.1);
+      }
+      nextAction.reset().fadeIn(0.1).play();
+      this._currentGlbAction = nextAction;
+    }
+
+    const duration = nextAction.getClip().duration || 1;
+    nextAction.time = progress * duration;
+    this._mixer.update(0);
+  }
+
+  _buildProxyRig() {
+    const o = this.options;
+
+    const mats = {
+      jersey: new THREE.MeshStandardMaterial({
+        color: o.jerseyColor,
+        roughness: 0.68,
+        metalness: 0.04,
+      }),
+      trim: new THREE.MeshStandardMaterial({
+        color: o.jerseyTrimColor,
+        roughness: 0.55,
+        metalness: 0.04,
+      }),
+      shorts: new THREE.MeshStandardMaterial({
+        color: o.shortsColor,
+        roughness: 0.72,
+        metalness: 0.04,
+      }),
+      skin: new THREE.MeshStandardMaterial({
+        color: o.skinColor,
+        roughness: 0.62,
+        metalness: 0.02,
+      }),
+      hair: new THREE.MeshStandardMaterial({
+        color: o.hairColor,
+        roughness: 0.78,
+        metalness: 0.05,
+      }),
+      sock: new THREE.MeshStandardMaterial({
+        color: o.sockColor,
+        roughness: 0.8,
+        metalness: 0.02,
+      }),
+      shoe: new THREE.MeshStandardMaterial({
+        color: o.shoeColor,
+        roughness: 0.45,
+        metalness: 0.06,
+      }),
+      shoeAccent: new THREE.MeshStandardMaterial({
+        color: o.shoeAccentColor,
+        roughness: 0.42,
+        metalness: 0.08,
+      }),
+      sole: new THREE.MeshStandardMaterial({
+        color: 0x9c6628,
+        roughness: 0.75,
+        metalness: 0.02,
+      }),
+    };
+
+    const makeMesh = (geo, mat, pos = [0, 0, 0], scale = [1, 1, 1]) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(pos[0], pos[1], pos[2]);
+      m.scale.set(scale[0], scale[1], scale[2]);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      return m;
+    };
+
+    // 1. 骨盤（Hips）
+    const hips = new THREE.Group();
+    hips.name = 'Hips';
+    hips.rotation.order = 'YXZ';
+    hips.position.set(0, this.baseHipHeight, 0);
+    this._proxyRoot.add(hips);
+
+    hips.add(
+      makeMesh(
+        new THREE.CylinderGeometry(0.145, 0.155, 0.16, 16),
+        mats.shorts,
+        [0, 0.02, 0],
+        [1.08, 1.0, 0.74]
+      )
+    );
+    hips.add(
+      makeMesh(
+        new THREE.CylinderGeometry(0.142, 0.146, 0.032, 16),
+        mats.trim,
+        [0, 0.095, 0],
+        [1.08, 1.0, 0.74]
+      )
+    );
+
+    // 2. 腰〜胴体（Spine -> Chest）
+    const spine = new THREE.Group();
+    spine.name = 'Spine';
+    spine.position.set(0, 0.09, 0);
+    hips.add(spine);
+
+    spine.add(
+      makeMesh(
+        new THREE.CylinderGeometry(0.15, 0.135, 0.21, 16),
+        mats.jersey,
+        [0, 0.11, 0],
+        [1.06, 1.0, 0.72]
+      )
+    );
+
+    const chest = new THREE.Group();
+    chest.name = 'Chest';
+    chest.position.set(0, 0.21, 0);
+    spine.add(chest);
+
+    chest.add(
+      makeMesh(
+        new THREE.CylinderGeometry(0.185, 0.148, 0.26, 16),
+        mats.jersey,
+        [0, 0.13, 0],
+        [1.1, 1.0, 0.68]
+      )
+    );
+    chest.add(
+      makeMesh(
+        new THREE.CylinderGeometry(0.183, 0.172, 0.045, 16),
+        mats.trim,
+        [0, 0.19, 0],
+        [1.11, 1.0, 0.7]
+      )
+    );
+    chest.add(
+      makeMesh(new THREE.BoxGeometry(0.13, 0.14, 0.015), mats.trim, [0, 0.14, -0.118])
+    );
+    chest.add(
+      makeMesh(
+        new THREE.SphereGeometry(0.175, 16, 12),
+        mats.jersey,
+        [0, 0.24, 0],
+        [1.14, 0.36, 0.68]
+      )
+    );
+
+    const collar = makeMesh(new THREE.TorusGeometry(0.068, 0.014, 8, 16), mats.trim, [
+      0,
+      0.265,
+      0.01,
+    ]);
+    collar.rotation.x = Math.PI * 0.5 + 0.15;
+    chest.add(collar);
+
+    // 3. 首・頭（Neck -> Head）
+    const neck = new THREE.Group();
+    neck.name = 'Neck';
+    neck.position.set(0, 0.26, 0.008);
+    chest.add(neck);
+
+    neck.add(makeMesh(new THREE.CylinderGeometry(0.048, 0.056, 0.095, 12), mats.skin, [0, 0.042, 0]));
+
+    const head = new THREE.Group();
+    head.name = 'Head';
+    head.position.set(0, 0.085, 0.005);
+    neck.add(head);
+
+    head.add(
+      makeMesh(new THREE.SphereGeometry(0.105, 18, 16), mats.skin, [0, 0.1, 0], [0.82, 1.04, 0.94])
+    );
+    head.add(
+      makeMesh(
+        new THREE.CylinderGeometry(0.068, 0.045, 0.075, 12),
+        mats.skin,
+        [0, 0.032, 0.024],
+        [0.95, 1.0, 0.9]
+      )
+    );
+
+    const nose = makeMesh(new THREE.ConeGeometry(0.014, 0.034, 8), mats.skin, [0, 0.085, 0.098]);
+    nose.rotation.x = Math.PI * 0.35;
+    head.add(nose);
+
+    const hairMain = makeMesh(
+      new THREE.SphereGeometry(0.109, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
+      mats.hair,
+      [0, 0.112, -0.008],
+      [0.85, 1.02, 0.98]
+    );
+    hairMain.rotation.x = -0.22;
+    head.add(hairMain);
+
+    head.add(
+      makeMesh(
+        new THREE.SphereGeometry(0.095, 14, 12),
+        mats.hair,
+        [0, 0.082, -0.035],
+        [0.86, 0.88, 0.78]
+      )
+    );
+
+    // 4. 左右の腕
+    const buildArm = (sideSign, suffix) => {
+      const shoulder = new THREE.Group();
+      shoulder.name = `Shoulder${suffix}`;
+      shoulder.position.set(sideSign * 0.215, 0.215, 0);
+      chest.add(shoulder);
+
+      shoulder.add(
+        makeMesh(
+          new THREE.SphereGeometry(0.062, 12, 10),
+          mats.jersey,
+          [0, 0, 0],
+          [0.92, 1.0, 0.95]
+        )
+      );
+      shoulder.add(
+        makeMesh(new THREE.CylinderGeometry(0.056, 0.049, 0.13, 12), mats.jersey, [0, -0.065, 0])
+      );
+      shoulder.add(
+        makeMesh(new THREE.CylinderGeometry(0.05, 0.049, 0.018, 12), mats.trim, [0, -0.125, 0])
+      );
+      shoulder.add(
+        makeMesh(new THREE.CylinderGeometry(0.044, 0.038, 0.18, 12), mats.skin, [0, -0.2, 0])
+      );
+
+      const elbow = new THREE.Group();
+      elbow.name = `Elbow${suffix}`;
+      elbow.position.set(0, -0.29, 0);
+      shoulder.add(elbow);
+
+      elbow.add(makeMesh(new THREE.SphereGeometry(0.037, 10, 10), mats.skin));
+      elbow.add(
+        makeMesh(new THREE.CylinderGeometry(0.038, 0.028, 0.255, 12), mats.skin, [0, -0.13, 0])
+      );
+      elbow.add(
+        makeMesh(
+          new THREE.SphereGeometry(0.034, 10, 10),
+          mats.skin,
+          [0, -0.285, 0.008],
+          [0.72, 1.35, 0.95]
+        )
+      );
+
+      return { shoulder, elbow };
+    };
+
+    const armL = buildArm(1, 'L');
+    const armR = buildArm(-1, 'R');
+
+    // 5. 左右の脚
+    const buildLeg = (sideSign, suffix) => {
+      const hip = new THREE.Group();
+      hip.name = `Hip${suffix}`;
+      hip.position.set(sideSign * 0.102, 0, 0);
+      hips.add(hip);
+
+      hip.add(
+        makeMesh(
+          new THREE.CylinderGeometry(0.088, 0.076, 0.2, 14),
+          mats.shorts,
+          [0, -0.095, 0],
+          [0.98, 1.0, 1.02]
+        )
+      );
+      hip.add(
+        makeMesh(new THREE.CylinderGeometry(0.068, 0.052, 0.25, 14), mats.skin, [0, -0.295, 0])
+      );
+
+      const knee = new THREE.Group();
+      knee.name = `Knee${suffix}`;
+      knee.position.set(0, -0.42, 0);
+      hip.add(knee);
+
+      knee.add(makeMesh(new THREE.SphereGeometry(0.051, 12, 10), mats.skin));
+      knee.add(
+        makeMesh(new THREE.CylinderGeometry(0.054, 0.047, 0.21, 14), mats.skin, [0, -0.105, -0.005])
+      );
+      knee.add(
+        makeMesh(new THREE.CylinderGeometry(0.047, 0.036, 0.2, 12), mats.sock, [0, -0.305, 0])
+      );
+
+      const ankle = new THREE.Group();
+      ankle.name = `Ankle${suffix}`;
+      ankle.position.set(0, -0.405, 0);
+      knee.add(ankle);
+
+      ankle.add(
+        makeMesh(new THREE.BoxGeometry(0.094, 0.062, 0.245), mats.shoe, [0, -0.036, 0.058])
+      );
+      ankle.add(
+        makeMesh(
+          new THREE.SphereGeometry(0.047, 12, 10),
+          mats.shoe,
+          [0, -0.042, 0.175],
+          [1.0, 0.62, 1.05]
+        )
+      );
+      ankle.add(
+        makeMesh(new THREE.BoxGeometry(0.098, 0.022, 0.12), mats.shoeAccent, [0, -0.036, 0.045])
+      );
+      ankle.add(
+        makeMesh(new THREE.BoxGeometry(0.098, 0.018, 0.265), mats.sole, [0, -0.076, 0.062])
+      );
+
+      return { hip, knee, ankle };
+    };
+
+    const legL = buildLeg(1, 'L');
+    const legR = buildLeg(-1, 'R');
+
+    this.bones = {
+      hips,
+      spine,
+      chest,
+      neck,
+      head,
+      shoulderL: armL.shoulder,
+      elbowL: armL.elbow,
+      shoulderR: armR.shoulder,
+      elbowR: armR.elbow,
+      hipL: legL.hip,
+      kneeL: legL.knee,
+      ankleL: legL.ankle,
+      hipR: legR.hip,
+      kneeR: legR.knee,
+      ankleR: legR.ankle,
+    };
+  }
+
+  _computePose(state, progress) {
+    switch (state) {
+      case ANIM_STATES.RUN:
+        return this._computeRunPose(progress * Math.PI * 2);
+      case ANIM_STATES.RECEIVE:
+        return this._computeReceivePose(progress);
+      case ANIM_STATES.TOSS:
+        return this._computeTossPose(progress);
+      case ANIM_STATES.SERVE_THROW: // ← 追加
+        return this._computeServeThrowPose(progress);
+      case ANIM_STATES.TAP:
+        return this._computeTapPose(progress);
+      case ANIM_STATES.SCISSORS:
+        return this._computeScissorsPose(progress);
+      case ANIM_STATES.ROLLING:
+        return this._computeRollingPose(progress);
+      case ANIM_STATES.BLOCK:
+        return this._computeBlockPose(progress);
+      case ANIM_STATES.SERVE:
+        return this._computeServePose(progress);
+      case ANIM_STATES.IDLE:
+      default:
+        return this._computeIdlePose(progress * Math.PI * 2);
+    }
+  }
+
+  _computeIdlePose(t) {
+    const breath = Math.sin(t);
+    const sway = Math.sin(t * 0.5);
+
+    const kneeFlex = 0.26 + breath * 0.025;
+    const hipFlex = -kneeFlex * 0.52;
+    const ankleComp = -kneeFlex * 0.48;
+
+    return {
+      hipsPos: [sway * 0.008, 0.892 - breath * 0.008, 0],
+      hipsRot: [0, sway * 0.03, 0],
+      spineRot: [0.11 + breath * 0.015, 0, 0],
+      chestRot: [0.02 + breath * 0.02, -sway * 0.03, 0],
+      neckRot: [-0.08, 0, 0],
+      headRot: [-0.03, 0, 0],
+
+      shoulderL: [-0.18 + breath * 0.025, 0.08, 0.16 + breath * 0.02],
+      elbowL: [-0.62 - breath * 0.03, 0, 0],
+      shoulderR: [-0.18 + breath * 0.025, -0.08, -0.16 - breath * 0.02],
+      elbowR: [-0.62 - breath * 0.03, 0, 0],
+
+      hipL: [hipFlex, 0.06, 0.05],
+      kneeL: [kneeFlex, 0, 0],
+      ankleL: [ankleComp, 0, -0.04],
+
+      hipR: [hipFlex, -0.06, -0.05],
+      kneeR: [kneeFlex, 0, 0],
+      ankleR: [ankleComp, 0, 0.04],
+    };
+  }
+
+  _computeRunPose(t) {
+    const pL = t;
+    const pR = t + Math.PI;
+
+    const legAngles = (p) => {
+      const s = Math.sin(p);
+      const hipX = -0.7 * s - 0.12;
+      const swingFold = Math.max(0, Math.cos(p - 0.18));
+      const kneeX = 0.22 + 0.42 * (0.5 + 0.5 * Math.cos(p - 0.25)) + 0.72 * swingFold * swingFold;
+      const ankleX = -0.28 * s - 0.1 * Math.cos(p);
+      return { hipX, kneeX, ankleX };
+    };
+
+    const L = legAngles(pL);
+    const R = legAngles(pR);
+    const armSwingL = Math.sin(pR);
+    const armSwingR = Math.sin(pL);
+    const bounce = Math.cos(2 * t);
+    const strideSin = Math.sin(t);
+
+    return {
+      hipsPos: [strideSin * 0.022, 0.865 - 0.052 * bounce, 0],
+      hipsRot: [0, -0.14 * strideSin, 0.055 * strideSin],
+      spineRot: [0.22 + 0.028 * bounce, 0, -0.03 * strideSin],
+      chestRot: [0.04, 0.26 * strideSin, -0.025 * strideSin],
+      neckRot: [-0.15, -0.08 * strideSin, 0],
+      headRot: [-0.06, -0.06 * strideSin, 0],
+
+      shoulderL: [-0.76 * armSwingL + 0.08, -0.14 * Math.max(0, armSwingL), 0.14 - 0.04 * armSwingL],
+      elbowL: [-1.42 - 0.26 * armSwingL, 0, 0],
+      shoulderR: [-0.76 * armSwingR + 0.08, 0.14 * Math.max(0, armSwingR), -0.14 + 0.04 * armSwingR],
+      elbowR: [-1.42 - 0.26 * armSwingR, 0, 0],
+
+      hipL: [L.hipX, 0.02, 0.025],
+      kneeL: [L.kneeX, 0, 0],
+      ankleL: [L.ankleX, 0, 0],
+
+      hipR: [R.hipX, -0.02, -0.025],
+      kneeR: [R.kneeX, 0, 0],
+      ankleR: [R.ankleX, 0, 0],
+    };
+  }
+
+  // レシーブ：従来のトスモーションをそのまま適用
+  _computeReceivePose(p) {
+    const dip = AthleteModelAdapter._bell(p, 0.0, 0.16, 0.34);
+    const scoop = AthleteModelAdapter._bell(p, 0.14, 0.4, 0.94);
+    const follow = AthleteModelAdapter._bell(p, 0.34, 0.56, 0.95);
+
+    return {
+      hipsPos: [0.04 * scoop, 0.87 - 0.11 * dip + 0.13 * scoop, 0.04 * scoop],
+      hipsRot: [-0.12 * scoop, -0.18 * scoop, -0.1 * scoop],
+      spineRot: [0.14 - 0.26 * scoop, 0.1 * scoop, -0.08 * scoop],
+      chestRot: [-0.04 - 0.14 * scoop, 0.12 * scoop, -0.06 * scoop],
+      neckRot: [-0.16 - 0.24 * scoop - 0.12 * follow, 0, 0],
+      headRot: [-0.1 - 0.24 * scoop - 0.14 * follow, 0, 0],
+
+      shoulderL: [-0.3 - 0.36 * scoop, 0.16, 0.24 + 0.55 * scoop],
+      elbowL: [-0.75 - 0.25 * scoop, 0, 0],
+      shoulderR: [-0.28 + 0.22 * scoop, -0.14, -0.24 - 0.52 * scoop],
+      elbowR: [-0.72 - 0.22 * scoop, 0, 0],
+
+      hipL: [-0.28 - 0.35 * dip + 0.18 * scoop, 0.08, 0.06],
+      kneeL: [0.42 + 0.52 * dip - 0.3 * scoop, 0, 0],
+      ankleL: [-0.18 - 0.18 * dip + 0.24 * scoop, 0, -0.04],
+
+      hipR: [0.16 * dip - 1.48 * scoop, -0.56 * scoop, -0.24 * scoop],
+      kneeR: [0.35 + 0.55 * dip + 0.36 * scoop, 0, 0],
+      ankleR: [-0.1 + 0.42 * scoop, 0.12 * scoop, -0.26 * scoop],
+    };
+  }
+
+  // トス：脚の側面（インサイド）を上に向けて、下からふわっと掬い上げるモーション
+  // トス：脚の側面（インサイド）を上に向けて、自分の正面（お腹〜胸あたり）まで掬い上げる
+  _computeTossPose(p) {
+    const dip = AthleteModelAdapter._bell(p, 0.0, 0.16, 0.34);
+    const lift = AthleteModelAdapter._bell(p, 0.14, 0.44, 0.92);
+    const hold = AthleteModelAdapter._bell(p, 0.34, 0.56, 0.96);
+
+    return {
+      // 軸足で軽く伸び上がりつつ、骨盤を少し後ろへ傾けて脚を高く上げやすくする
+      hipsPos: [0.06 * lift, 0.87 - 0.09 * dip + 0.09 * lift, 0.02 * lift],
+      hipsRot: [-0.14 * lift, -0.18 * lift, -0.14 * lift],
+      spineRot: [0.14 * dip - 0.16 * lift, 0.12 * lift, -0.1 * lift],
+      chestRot: [0.05 * dip - 0.1 * lift, 0.14 * lift, -0.06 * lift],
+      neckRot: [-0.08 - 0.24 * lift - 0.1 * hold, -0.06 * lift, 0],
+      headRot: [-0.06 - 0.22 * lift - 0.12 * hold, -0.05 * lift, 0],
+
+      // 両腕は外へ広げて片足立ちのバランスを取る
+      shoulderL: [-0.2 - 0.22 * lift, 0.14, 0.24 + 0.68 * lift],
+      elbowL: [-0.55 - 0.2 * lift, 0, 0],
+      shoulderR: [-0.2 + 0.18 * lift, -0.14, -0.24 - 0.58 * lift],
+      elbowR: [-0.52 - 0.18 * lift, 0, 0],
+
+      // 左軸足
+      hipL: [-0.26 - 0.28 * dip + 0.16 * lift, 0.08, 0.06],
+      kneeL: [0.38 + 0.44 * dip - 0.26 * lift, 0, 0],
+      ankleL: [-0.14 - 0.14 * dip + 0.18 * lift, 0, -0.04],
+
+      // 右脚：高く引き上げ(-1.64)＋強く外旋(-1.32)＋膝を深く畳む(+1.32)ことで、
+      // インサイドの面が上を向いたまま自分の正面（お腹〜胸あたり）まで来る
+      hipR: [-0.14 * dip - 1.64 * lift, -1.32 * lift, -0.18 * lift],
+      kneeR: [0.3 + 0.32 * dip + 1.32 * lift, 0, 0],
+      ankleR: [-0.08 + 0.06 * lift, 0.28 * lift, -0.58 * lift],
+    };
+  }
+  // サーブトス（投げ）：少し前かがみ＋やや上目線から、腕を振り上げながら上体を起こす
+  _computeServeThrowPose(p) {
+    const crouch = AthleteModelAdapter._bell(p, 0.0, 0.22, 0.48);
+    const swing = AthleteModelAdapter._bell(p, 0.2, 0.52, 0.96);
+
+    return {
+      hipsPos: [0, 0.89 - 0.1 * crouch + 0.05 * swing, 0.04 * swing],
+      hipsRot: [0.08 * crouch - 0.06 * swing, -0.08 * swing, 0],
+      // 前かがみ(crouch) → 振り上げに合わせて上体を起こす(swing)
+      spineRot: [0.38 * crouch - 0.14 * swing, 0.08 * swing, 0],
+      chestRot: [0.22 * crouch - 0.1 * swing, 0.1 * swing, 0],
+      // 前かがみの段階からやや上を見る（テコン・打点方向を見る）
+      neckRot: [-0.28 * crouch - 0.22 * swing, 0, 0],
+      headRot: [-0.24 * crouch - 0.18 * swing, 0, 0],
+
+      // 左腕：軽く添えてバランス
+      shoulderL: [0.16 * crouch - 0.58 * swing, 0.1, 0.18 + 0.16 * swing],
+      elbowL: [-0.52 - 0.22 * swing, 0, 0],
+      // 右腕（投げ手）：下から前方斜め上へ大きく振り上げる
+      shoulderR: [0.34 * crouch - 1.68 * swing, -0.08, -0.14 - 0.1 * swing],
+      elbowR: [-0.45 * crouch - 0.28 * swing, 0, 0],
+
+      // 両脚：軽く膝を曲げて溜め → 振り上げと同時に伸びる
+      hipL: [-0.24 - 0.34 * crouch + 0.16 * swing, 0.06, 0.05],
+      kneeL: [0.34 + 0.48 * crouch - 0.26 * swing, 0, 0],
+      ankleL: [-0.14 - 0.16 * crouch + 0.12 * swing, 0, -0.04],
+
+      hipR: [-0.24 - 0.34 * crouch + 0.14 * swing, -0.06, -0.05],
+      kneeR: [0.34 + 0.48 * crouch - 0.24 * swing, 0, 0],
+      ankleR: [-0.14 - 0.16 * crouch + 0.12 * swing, 0, 0.04],
+    };
+  }
+
+  _computeTapPose(p) {
+    const crouch = AthleteModelAdapter._bell(p, 0.0, 0.08, 0.2);
+    const jumpArc = Math.sin(THREE.MathUtils.clamp((p - 0.08) / 0.68, 0, 1) * Math.PI);
+    const push = AthleteModelAdapter._bell(p, 0.12, 0.32, 0.72);
+    const land = AthleteModelAdapter._bell(p, 0.72, 0.84, 1.0);
+
+    return {
+      hipsPos: [0.03 * push, 0.88 - 0.12 * crouch + 0.52 * jumpArc - 0.08 * land, 0.12 * push],
+      hipsRot: [-0.28 * push, -0.22 * push, -0.12 * push],
+      spineRot: [0.18 * crouch - 0.26 * push + 0.12 * land, 0.12 * push, -0.08 * push],
+      chestRot: [0.06 - 0.18 * push, 0.16 * push, -0.06 * push],
+      neckRot: [0.12 * push, -0.1 * push, 0],
+      headRot: [0.08 * push, -0.06 * push, 0],
+
+      shoulderL: [-0.35 - 0.85 * jumpArc, 0.14, 0.24 + 0.55 * push],
+      elbowL: [-0.85 - 0.25 * jumpArc, 0, 0],
+      shoulderR: [-0.35 + 0.55 * push, -0.14, -0.24 - 0.62 * push],
+      elbowR: [-0.7 - 0.2 * jumpArc, 0, 0],
+
+      hipL: [-0.32 * crouch - 0.42 * jumpArc - 0.25 * land, 0.06, 0.06],
+      kneeL: [0.55 * crouch + 1.15 * jumpArc + 0.48 * land, 0, 0],
+      ankleL: [0.35 * jumpArc - 0.22 * land, 0, 0],
+
+      hipR: [-0.25 * crouch - 1.92 * push - 0.22 * land, -0.18 * push, -0.14 * push],
+      kneeR: [0.42 * crouch + 0.12 * push + 0.42 * land, 0, 0],
+      ankleR: [0.68 * push - 0.18 * land, 0, -0.1 * push],
+    };
+  }
+
+ /* ------------------------------------------------------------------------
+   * Scissors（ネット背向け踏み切り → 背中が右側を向いた寝かせ蹴り →
+   *           右半身が下・背中がこちら向きの両手両足倒れ込み着地）
+   * - 0.00..0.14: 必ずネットに背中を向けて深く踏み込む (y: 0 -> π)
+   * - 0.14..0.44: 跳躍＋背中を自陣から見て右側 (y = π/2) に向けて水平に寝かせ、
+   *               左リード脚から右脚を高打点へハサミ入れ替え (p ≒ 0.38 が打点)
+   * - 0.44..0.68: 背中がこちら (y = 0) を向き、右半身が下になった姿勢で落下
+   * - 0.68..0.86: 両手両足で床へ倒れ込み着地して衝撃吸収
+   * - 0.86..1.00: 床を押して起き上がり
+   * ------------------------------------------------------------------------ */
+  /* ------------------------------------------------------------------------
+   * Scissors（ネット背向け踏み切り → 背中右向き寝かせ蹴り →
+   *           右半身下＆背中手前向きで落下 → 頭が右向きの両手両足倒れ込み着地）
+   * ------------------------------------------------------------------------ */
+  _computeScissorsPose(p) {
+    const crouch = AthleteModelAdapter._bell(p, 0.0, 0.08, 0.16);
+    const airPhase = THREE.MathUtils.clamp((p - 0.11) / 0.55, 0, 1);
+    const jumpArc = Math.sin(airPhase * Math.PI);
+
+    const leadLift = AthleteModelAdapter._bell(p, 0.12, 0.24, 0.37);
+    const strike = AthleteModelAdapter._bell(p, 0.26, 0.38, 0.52);
+    const recline = AthleteModelAdapter._bell(p, 0.13, 0.37, 0.54);
+    const fallBrace = AthleteModelAdapter._bell(p, 0.44, 0.64, 0.88);
+    const groundCollapse = AthleteModelAdapter._bell(p, 0.61, 0.76, 0.98);
+
+    // 体の向き・傾き（頭がずっと自陣から見て右側 -X を向いたまま、仰向け→右半身下→両手両足着地へ）
+    let hipsYaw = 0;
+    let hipsPitch = 0;
+    let hipsRoll = 0;
+
+    if (p < 0.14) {
+      // ネットに背中を向けて踏み込む
+      const t = p / 0.14;
+      const e = t * t * (3 - 2 * t);
+      hipsYaw = Math.PI * e;
+      hipsPitch = 0.12 * e;
+    } else if (p < 0.42) {
+      // 背中が右側を向く仰向け寝かせ蹴り（頭は右側 -X）
+      const t = (p - 0.14) / 0.28;
+      const e = t * t * (3 - 2 * t);
+      hipsYaw = THREE.MathUtils.lerp(Math.PI, Math.PI * 0.5, e);
+      hipsPitch = THREE.MathUtils.lerp(0.12, -1.36, e);
+      hipsRoll = 0;
+    } else if (p < 0.56) {
+      // 落下前半：右半身が真下・背中がこちら向き（カメラ側）・頭は右側のまま
+      const t = (p - 0.42) / 0.14;
+      const e = t * t * (3 - 2 * t);
+      hipsYaw = THREE.MathUtils.lerp(Math.PI * 0.5, 0, e);
+      hipsPitch = THREE.MathUtils.lerp(-1.36, 0, e);
+      hipsRoll = THREE.MathUtils.lerp(0, Math.PI * 0.5, e);
+    } else if (p < 0.72) {
+      // 落下後半〜着地：頭は右向きのまま右半身やや下で両手両足接地
+      const t = (p - 0.56) / 0.16;
+      const e = t * t * (3 - 2 * t);
+      hipsYaw = THREE.MathUtils.lerp(0, -1.22, e);
+      hipsPitch = THREE.MathUtils.lerp(0, 1.24, e);
+      hipsRoll = THREE.MathUtils.lerp(Math.PI * 0.5, 0.34, e);
+    } else if (p < 0.86) {
+      // 倒れ込みホールド（頭＝右側）
+      hipsYaw = -1.22;
+      hipsPitch = 1.24;
+      hipsRoll = 0.34;
+    } else {
+      // 床を押して起き上がり
+      const t = (p - 0.86) / 0.14;
+      const e = t * t * (3 - 2 * t);
+      hipsYaw = THREE.MathUtils.lerp(-1.22, 0, e);
+      hipsPitch = THREE.MathUtils.lerp(1.24, 0, e);
+      hipsRoll = THREE.MathUtils.lerp(0.34, 0, e);
+    }
+
+    const hipsY = 0.89 - 0.2 * crouch + 1.12 * jumpArc - 0.45 * groundCollapse;
+    const braceHands = Math.max(fallBrace, groundCollapse);
+
+    return {
+      hipsPos: [
+        -0.14 * groundCollapse,
+        Math.max(0.42, hipsY),
+        0.08 * recline,
+      ],
+      hipsRot: [hipsPitch, hipsYaw, hipsRoll],
+      spineRot: [
+        0.26 * crouch + 0.24 * recline + 0.2 * groundCollapse,
+        0.22 * strike,
+        -0.14 * braceHands,
+      ],
+      chestRot: [
+        0.18 * recline + 0.14 * groundCollapse,
+        0.32 * strike - 0.18 * leadLift,
+        -0.1 * braceHands,
+      ],
+      neckRot: [0.28 * recline - 0.34 * braceHands, -0.16 * strike, 0],
+      headRot: [0.2 * recline - 0.26 * braceHands, -0.1 * strike, 0],
+
+      shoulderL: [
+        -0.72 * leadLift + 0.45 * strike - 1.48 * braceHands,
+        0.16,
+        0.4 + 0.68 * recline - 0.2 * braceHands,
+      ],
+      elbowL: [-0.6 - 0.26 * strike - 0.24 * groundCollapse, 0, 0],
+      shoulderR: [
+        -0.62 * leadLift + 0.55 * strike - 1.56 * braceHands,
+        -0.16,
+        -0.4 - 0.68 * recline + 0.18 * braceHands,
+      ],
+      elbowR: [-0.58 - 0.24 * leadLift - 0.34 * groundCollapse, 0, 0],
+
+      hipL: [
+        -0.36 * crouch - 1.54 * leadLift + 0.52 * strike - 1.16 * braceHands,
+        0.08,
+        0.16 * recline + 0.22 * braceHands,
+      ],
+      kneeL: [
+        0.72 * crouch + 0.32 * leadLift + 0.46 * strike + 1.38 * braceHands,
+        0,
+        0,
+      ],
+      ankleL: [0.3 * recline + 0.24 * braceHands, 0, 0],
+
+      hipR: [
+        -0.32 * crouch + 0.28 * leadLift - 1.72 * strike - 1.28 * braceHands,
+        -0.18 * strike,
+        -0.16 * strike - 0.26 * braceHands,
+      ],
+      kneeR: [
+        0.64 * crouch + 0.9 * leadLift + 0.06 * strike + 1.48 * braceHands,
+        0,
+        0,
+      ],
+      ankleR: [0.54 * strike + 0.24 * braceHands, 0, -0.1 * strike],
+    };
+  }
+
+  /* ------------------------------------------------------------------------
+   * Rolling（ネット背向け踏み切り → お腹ネット向き＆横90°縦足蹴り →
+   *          頭が左側を向いたままくるっとお腹下向きになり、右足と両手で倒れ込み着地）
+   * ------------------------------------------------------------------------ */
+  _computeRollingPose(p) {
+    const crouch = AthleteModelAdapter._bell(p, 0.0, 0.08, 0.15);
+    const airPhase = THREE.MathUtils.clamp((p - 0.11) / 0.55, 0, 1);
+    const jumpArc = Math.sin(airPhase * Math.PI);
+
+    const cock = AthleteModelAdapter._bell(p, 0.13, 0.25, 0.36);
+    const sideStrike = AthleteModelAdapter._bell(p, 0.24, 0.4, 0.54);
+    const proneRoll = AthleteModelAdapter._bell(p, 0.46, 0.68, 0.88);
+    const groundCollapse = AthleteModelAdapter._bell(p, 0.61, 0.76, 0.98);
+
+    // 1. 体の向き（Y軸）：
+    //    ネット背向け(-π) → お腹ネット向き(-2π) → 着地は頭が左側(-1.5π ≡ +π/2) → 起き上がり(-2π)
+   // 1. 体の向き（Y軸）：
+    //    ネット背向け(+π) → 自陣側を通って一回転しお腹ネット向き(+2π)
+    //    → 頭が左側のままうつ伏せ着地(+2.5π) → 起き上がり(+2π)
+    let hipsYaw = 0;
+    let hipsPitch = 0;
+    let hipsRoll = 0;
+
+    if (p < 0.14) {
+      // ネットへ背中を向けて踏み込む
+      const t = p / 0.14;
+      const e = t * t * (3 - 2 * t);
+      hipsYaw = Math.PI * e;
+      hipsPitch = 0.1 * e;
+    } else if (p < 0.42) {
+      // +π → +1.5π（右足が自陣コート側を通過）→ +2π（お腹ネット向き・横90°縦足蹴り）
+      const t = (p - 0.14) / 0.28;
+      const e = t * t * (3 - 2 * t);
+      hipsYaw = THREE.MathUtils.lerp(Math.PI, Math.PI * 2, e);
+      hipsPitch = -0.1 * cock - 0.06 * sideStrike;
+      hipsRoll = -Math.PI * 0.52 * e;
+    } else if (p < 0.66) {
+      // 頭は左側(+X)を向いたまま、横90°からくるっとお腹真下（うつ伏せ）へロール
+      const t = (p - 0.42) / 0.24;
+      const e = t * t * (3 - 2 * t);
+      hipsYaw = THREE.MathUtils.lerp(Math.PI * 2, Math.PI * 2.5, e);
+      hipsPitch = THREE.MathUtils.lerp(-0.06, 1.38, e);
+      hipsRoll = THREE.MathUtils.lerp(-Math.PI * 0.52, 0, e);
+    } else if (p < 0.86) {
+      // 頭＝左側のまま、右足と両手で倒れ込み着地ホールド
+      hipsYaw = Math.PI * 2.5;
+      hipsPitch = 1.38;
+      hipsRoll = 0;
+    } else {
+      // 起き上がってネット正面へ戻す
+      const t = (p - 0.86) / 0.14;
+      const e = t * t * (3 - 2 * t);
+      hipsYaw = THREE.MathUtils.lerp(Math.PI * 2.5, Math.PI * 2, e);
+      hipsPitch = THREE.MathUtils.lerp(1.38, 0, e);
+      hipsRoll = 0;
+    }
+
+    const hipsY = 0.89 - 0.21 * crouch + 1.11 * jumpArc - 0.44 * groundCollapse;
+    const landHold = Math.max(proneRoll, groundCollapse);
+
+    return {
+      hipsPos: [
+        0.08 * sideStrike + 0.14 * groundCollapse,
+        Math.max(0.43, hipsY),
+        0.08 * sideStrike,
+      ],
+      hipsRot: [hipsPitch, hipsYaw, hipsRoll],
+      spineRot: [
+        0.28 * crouch + 0.18 * cock - 0.14 * sideStrike + 0.18 * groundCollapse,
+        -0.16 * sideStrike,
+        0.22 * sideStrike,
+      ],
+      chestRot: [
+        0.14 * cock - 0.12 * sideStrike + 0.12 * groundCollapse,
+        -0.18 * sideStrike,
+        0.16 * sideStrike,
+      ],
+      neckRot: [-0.14 * sideStrike - 0.42 * landHold, 0, 0.18 * sideStrike],
+      headRot: [-0.1 * sideStrike - 0.34 * landHold, 0, 0.12 * sideStrike],
+
+      shoulderL: [
+        -0.55 * cock - 1.52 * landHold,
+        0.16,
+        0.35 + 0.92 * sideStrike - 0.2 * landHold,
+      ],
+      elbowL: [-0.55 - 0.35 * cock - 0.28 * groundCollapse, 0, 0],
+      shoulderR: [
+        -0.45 * cock - 1.52 * landHold,
+        -0.16,
+        -0.35 - 0.92 * sideStrike + 0.2 * landHold,
+      ],
+      elbowR: [-0.55 - 0.35 * cock - 0.28 * groundCollapse, 0, 0],
+
+      // 左脚：空中は畳み、着地時は後ろへ流して「右足＋両手」3点着地にする
+      hipL: [
+        -0.42 * crouch - 0.95 * cock - 0.38 * sideStrike + 0.28 * landHold,
+        0.08,
+        0.18 * sideStrike + 0.12 * landHold,
+      ],
+      kneeL: [
+        0.82 * crouch + 1.25 * cock + 0.96 * sideStrike + 0.42 * landHold,
+        0,
+        0,
+      ],
+      ankleL: [0.35 * sideStrike + 0.32 * landHold, 0, 0],
+
+      // 右脚：横90°で縦に真上へ突き上げ蹴り → 着地時は右足を胸下へ引き込んで接地
+      hipR: [
+        -0.38 * crouch + 0.34 * cock - 0.42 * sideStrike - 1.38 * landHold,
+        0.14 * sideStrike,
+        -0.18 * cock - 1.52 * sideStrike - 0.14 * landHold,
+      ],
+      kneeR: [
+        0.78 * crouch + 1.08 * cock + 0.05 * sideStrike + 1.52 * landHold,
+        0,
+        0,
+      ],
+      ankleR: [0.58 * sideStrike + 0.26 * landHold, 0, -0.18 * sideStrike],
+    };
+  }
+
+  /* ------------------------------------------------------------------------
+   * Serve（体を左へ90°倒し、左足は地面へ固定したまま、右脚を横開脚で高く振り上げ
+   *        右足の甲を相手コート(+Z)へ向けて振り抜くホースサーブ）
+   * - 0.00..0.30: 左足接地のまま体を左へ90°倒し、右脚を真上へ横開脚で引き上げ（溜め）
+   * - 0.30..0.52: 右足の甲を相手コートへ向けたまま前方へシャープに振り抜く（p ≒ 0.35 打点）
+   * - 0.52..1.00: 体を起こして自然な構えへ戻す
+   * ------------------------------------------------------------------------ */
+  _computeServePose(p) {
+    // 体幹を左90°へ倒すカーブ（打点〜振り抜き中しっかりキープ）
+    let tiltFactor = 0;
+    if (p < 0.28) {
+      const t = p / 0.28;
+      tiltFactor = t * t * (3 - 2 * t);
+    } else if (p < 0.58) {
+      tiltFactor = 1;
+    } else {
+      const t = (p - 0.58) / 0.42;
+      tiltFactor = 1 - t * t * (3 - 2 * t);
+    }
+
+    // 骨盤は -1.40 rad (-80°)、背骨でさらに -0.17 rad (-10°) 倒して上体ちょうど左90°
+    const leanZ = 1.4 * tiltFactor;
+    const hipsRoll = -leanZ;
+
+    // 右脚の横開脚角度（hipR.z: -1.74 で真上180°横開脚）と前方スイング（hipR.y: 後ろ溜め→相手コート振り抜き）
+    let rightSplitZ = 0;
+    let rightSwingY = 0;
+    let rightKneeX = 0.22 * (1 - tiltFactor);
+
+    if (p < 0.28) {
+      const t = p / 0.28;
+      const e = t * t * (3 - 2 * t);
+      rightSplitZ = -1.74 * e;
+      rightSwingY = -0.38 * e; // 相手コートと逆側へ軽く溜める
+      rightKneeX = 0.22 * (1 - e) + 0.32 * Math.sin(t * Math.PI);
+    } else if (p < 0.52) {
+      const t = (p - 0.28) / 0.24;
+      const snap = 1 - Math.pow(1 - t, 2.2);
+      // 横開脚を保ったまま右足の甲で相手コート方向(+Z)へ一気に振り抜く
+      rightSplitZ = THREE.MathUtils.lerp(-1.74, -1.28, snap);
+      rightSwingY = THREE.MathUtils.lerp(-0.38, 0.56, snap);
+      rightKneeX = 0.05;
+    } else {
+      const t = THREE.MathUtils.clamp((p - 0.52) / 0.48, 0, 1);
+      const e = t * t * (3 - 2 * t);
+      rightSplitZ = THREE.MathUtils.lerp(-1.28, 0, e);
+      rightSwingY = THREE.MathUtils.lerp(0.56, 0, e);
+      rightKneeX = THREE.MathUtils.lerp(0.05, 0.22, e);
+    }
+
+    // 左軸足裏を床 y = 0 の一点へ完全固定するための腰座標補正
+    const hipHalfW = 0.102;
+    const leftKneeBend = 0.08 * tiltFactor;
+    const hipsPosX = hipHalfW * (1 - Math.cos(leanZ));
+    const hipsPosY = 0.902 + hipHalfW * Math.sin(leanZ) - 0.015 * leftKneeBend;
+
+    return {
+      hipsPos: [hipsPosX, hipsPosY, 0.03 * tiltFactor],
+      hipsRot: [0, 0, hipsRoll],
+      // 上体をさらに -0.17 rad 傾けて完全な左90°水平フォームに
+      spineRot: [0.06 * tiltFactor, 0, -0.17 * tiltFactor],
+      chestRot: [0.04 * tiltFactor, 0, -0.08 * tiltFactor],
+      // 顔はボールと相手コートを正面で見据える
+      neckRot: [-0.05 * tiltFactor, 0, 0.42 * tiltFactor],
+      headRot: [-0.04 * tiltFactor, 0, 0.32 * tiltFactor],
+
+      // 左腕：下（床方向）へ伸ばして左90°傾きのカウンターバランス
+      shoulderL: [-0.22 * tiltFactor, 0, 0.24 + 0.42 * tiltFactor],
+      elbowL: [-0.35 - 0.25 * tiltFactor, 0, 0],
+      // 右腕：上・外へ広げて横開脚のバランスを取る
+      shoulderR: [-0.35 * tiltFactor, 0, -0.24 - 1.15 * tiltFactor],
+      elbowR: [-0.45 - 0.2 * tiltFactor, 0, 0],
+
+      // 左軸足：骨盤の左傾き(+leanZ)を完全に打ち消して真下へ垂直接地！
+      hipL: [-leftKneeBend * 0.5, 0, leanZ],
+      kneeL: [leftKneeBend, 0, 0],
+      ankleL: [-leftKneeBend * 0.5, 0, 0],
+
+      // 右蹴り足：横開脚(-1.74)＋つま先を伸ばして(ankleR.x = +0.86)足の甲を相手コート正面(+Z)へ向ける！
+      hipR: [0, rightSwingY, rightSplitZ],
+      kneeR: [rightKneeX, 0, 0],
+      ankleR: [0.86 * tiltFactor, 0, 0],
+    };
+  }
+
+  _computeBlockPose(p) {
+    const crouch = AthleteModelAdapter._bell(p, 0.0, 0.08, 0.18);
+    const airPhase = THREE.MathUtils.clamp((p - 0.1) / 0.74, 0, 1);
+    const jumpArc = Math.sin(airPhase * Math.PI);
+    const wallHold = AthleteModelAdapter._bell(p, 0.14, 0.46, 0.82);
+    const land = AthleteModelAdapter._bell(p, 0.8, 0.9, 1.0);
+
+    let turnYaw = 0;
+    if (p < 0.18) {
+      const t = THREE.MathUtils.clamp(p / 0.18, 0, 1);
+      turnYaw = Math.PI * (t * t * (3 - 2 * t));
+    } else if (p <= 0.78) {
+      turnYaw = Math.PI;
+    } else {
+      const t = THREE.MathUtils.clamp((p - 0.78) / 0.22, 0, 1);
+      turnYaw = Math.PI * (1 - (t * t * (3 - 2 * t)));
+    }
+
+    return {
+      hipsPos: [0, 0.89 - 0.18 * crouch + 0.82 * jumpArc - 0.12 * land, 0],
+      hipsRot: [0.14 * wallHold, turnYaw, -0.08 * wallHold],
+      spineRot: [0.24 * crouch - 0.22 * wallHold + 0.14 * land, 0, 0],
+      chestRot: [-0.14 * wallHold, 0, 0],
+      neckRot: [0.16 * wallHold, 0, 0],
+      headRot: [0.12 * wallHold, 0, 0],
+
+      shoulderL: [0.28 * wallHold - 0.22 * crouch, 0.18 * wallHold, 0.06],
+      elbowL: [-1.58 * wallHold - 0.55 * (1 - wallHold), 0, 0],
+      shoulderR: [0.28 * wallHold - 0.22 * crouch, -0.18 * wallHold, -0.06],
+      elbowR: [-1.58 * wallHold - 0.55 * (1 - wallHold), 0, 0],
+
+      hipL: [-0.38 * crouch - 0.58 * wallHold - 0.3 * land, 0.24 * wallHold, 0.32 * wallHold],
+      kneeL: [0.76 * crouch + 0.62 * wallHold + 0.62 * land, 0, 0],
+      ankleL: [0.35 * wallHold - 0.22 * land, 0, 0],
+
+      hipR: [-0.38 * crouch - 1.68 * wallHold - 0.28 * land, -0.35 * wallHold, -0.46 * wallHold],
+      kneeR: [0.76 * crouch + 0.24 * wallHold + 0.58 * land, 0, 0],
+      ankleR: [0.46 * wallHold - 0.2 * land, 0, -0.16 * wallHold],
+    };
+  }
+
+
+  static _bell(p, start, peak, end) {
+    if (p <= start || p >= end) return 0;
+    if (p <= peak) {
+      const t = (p - start) / Math.max(peak - start, 1e-4);
+      return t * t * (3 - 2 * t);
+    }
+    const t = (end - p) / Math.max(end - peak, 1e-4);
+    return t * t * (3 - 2 * t);
+  }
+
+  static _wrapAngle(rad) {
+    let a = (rad + Math.PI) % (Math.PI * 2);
+    if (a < 0) a += Math.PI * 2;
+    return a - Math.PI;
+  }
+
+  _applyPoseImmediate(pose) {
+    const b = this.bones;
+    b.hips.position.set(pose.hipsPos[0], pose.hipsPos[1], pose.hipsPos[2]);
+    b.hips.rotation.set(pose.hipsRot[0], pose.hipsRot[1], pose.hipsRot[2]);
+    b.spine.rotation.set(pose.spineRot[0], pose.spineRot[1], pose.spineRot[2]);
+    b.chest.rotation.set(pose.chestRot[0], pose.chestRot[1], pose.chestRot[2]);
+    b.neck.rotation.set(pose.neckRot[0], pose.neckRot[1], pose.neckRot[2]);
+    b.head.rotation.set(pose.headRot[0], pose.headRot[1], pose.headRot[2]);
+
+    b.shoulderL.rotation.set(pose.shoulderL[0], pose.shoulderL[1], pose.shoulderL[2]);
+    b.elbowL.rotation.set(pose.elbowL[0], pose.elbowL[1], pose.elbowL[2]);
+    b.shoulderR.rotation.set(pose.shoulderR[0], pose.shoulderR[1], pose.shoulderR[2]);
+    b.elbowR.rotation.set(pose.elbowR[0], pose.elbowR[1], pose.elbowR[2]);
+
+    b.hipL.rotation.set(pose.hipL[0], pose.hipL[1], pose.hipL[2]);
+    b.kneeL.rotation.set(pose.kneeL[0], pose.kneeL[1], pose.kneeL[2]);
+    b.ankleL.rotation.set(pose.ankleL[0], pose.ankleL[1], pose.ankleL[2]);
+
+    b.hipR.rotation.set(pose.hipR[0], pose.hipR[1], pose.hipR[2]);
+    b.kneeR.rotation.set(pose.kneeR[0], pose.kneeR[1], pose.kneeR[2]);
+    b.ankleR.rotation.set(pose.ankleR[0], pose.ankleR[1], pose.ankleR[2]);
+  }
+
+  _lerpPose(pose, alpha, directHipsSpin = false) {
+    const b = this.bones;
+    const lerpVec3 = (obj, arr) => {
+      obj.x += (arr[0] - obj.x) * alpha;
+      obj.y += (arr[1] - obj.y) * alpha;
+      obj.z += (arr[2] - obj.z) * alpha;
+    };
+
+    lerpVec3(b.hips.position, pose.hipsPos);
+    if (directHipsSpin) {
+      b.hips.rotation.set(pose.hipsRot[0], pose.hipsRot[1], pose.hipsRot[2]);
+    } else {
+      lerpVec3(b.hips.rotation, pose.hipsRot);
+    }
+
+    lerpVec3(b.spine.rotation, pose.spineRot);
+    lerpVec3(b.chest.rotation, pose.chestRot);
+    lerpVec3(b.neck.rotation, pose.neckRot);
+    lerpVec3(b.head.rotation, pose.headRot);
+
+    lerpVec3(b.shoulderL.rotation, pose.shoulderL);
+    lerpVec3(b.elbowL.rotation, pose.elbowL);
+    lerpVec3(b.shoulderR.rotation, pose.shoulderR);
+    lerpVec3(b.elbowR.rotation, pose.elbowR);
+
+    lerpVec3(b.hipL.rotation, pose.hipL);
+    lerpVec3(b.kneeL.rotation, pose.kneeL);
+    lerpVec3(b.ankleL.rotation, pose.ankleL);
+
+    lerpVec3(b.hipR.rotation, pose.hipR);
+    lerpVec3(b.kneeR.rotation, pose.kneeR);
+    lerpVec3(b.ankleR.rotation, pose.ankleR);
+  }
+}
