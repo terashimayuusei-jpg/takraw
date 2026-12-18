@@ -79,6 +79,12 @@ export class MatchEngine {
   constructor(options = {}) {
     this.onEvent = options.onEvent || null;
     this.initialServingTeam = options.initialServingTeam || 'player';
+    this.rules = {
+      pointsToWin: MATCH_RULES.POINTS_TO_WIN_SET,
+      deuceStart: MATCH_RULES.DEUCE_START,
+      maxSetPoints: MATCH_RULES.MAX_SET_POINTS,
+      setsToWin: MATCH_RULES.SETS_TO_WIN_MATCH,
+    };
 
     this.state = MATCH_STATES.SERVE_WAIT;
     this.stateTimer = 0;
@@ -155,8 +161,8 @@ export class MatchEngine {
 
   isDeuce() {
     return (
-      this.scores.player >= MATCH_RULES.DEUCE_START &&
-      this.scores.opponent >= MATCH_RULES.DEUCE_START
+      this.scores.player >= this.rules.deuceStart &&
+      this.scores.opponent >= this.rules.deuceStart
     );
   }
 
@@ -216,7 +222,10 @@ export class MatchEngine {
     switch (command.type) {
       case 'START_MATCH':
       case 'REMATCH':
-        this._resetMatch(command.initialServingTeam || this.initialServingTeam);
+        this._resetMatch(
+          command.initialServingTeam || this.initialServingTeam,
+          command.rules || null
+        );
         return true;
 
       case 'REQUEST_SERVE_TOSS':
@@ -484,7 +493,15 @@ export class MatchEngine {
    * コマンドハンドラ群
    * ======================================================================== */
 
-  _resetMatch(startingServer) {
+  _resetMatch(startingServer, customRules = null) {
+    const pointsToWin = customRules?.pointsToWin ?? MATCH_RULES.POINTS_TO_WIN_SET;
+    this.rules = {
+      pointsToWin,
+      deuceStart: customRules?.deuceStart ?? Math.max(1, pointsToWin - 1),
+      maxSetPoints: customRules?.maxSetPoints ?? pointsToWin + 2,
+      setsToWin: customRules?.setsToWin ?? MATCH_RULES.SETS_TO_WIN_MATCH,
+    };
+
     this.currentSet = 1;
     this.setStartingServer = startingServer;
     this.servingTeam = startingServer;
@@ -1212,8 +1229,8 @@ export class MatchEngine {
     const wScore = this.scores[winner];
     const lScore = this.scores[MatchEngine.opposite(winner)];
     const wonSet =
-      wScore >= MATCH_RULES.POINTS_TO_WIN_SET &&
-      (wScore - lScore >= 2 || wScore >= MATCH_RULES.MAX_SET_POINTS);
+      wScore >= this.rules.pointsToWin &&
+      (wScore - lScore >= 2 || wScore >= this.rules.maxSetPoints);
 
     const presentation = REASON_PRESENTATION[reason] || REASON_PRESENTATION.POINT;
 
@@ -1259,7 +1276,7 @@ export class MatchEngine {
         winner,
       });
 
-      if (this.sets[winner] >= MATCH_RULES.SETS_TO_WIN_MATCH) {
+      if (this.sets[winner] >= this.rules.setsToWin) {
         this.matchWinner = winner;
         this.state = MATCH_STATES.MATCH_END;
         this.stateTimer = 0;

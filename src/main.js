@@ -296,8 +296,12 @@ function startTourMatch({ stage, lineupCharacters }) {
   localState.lastScoringAttackType = null;
 
   hud.hideMatchResult();
+  const rules = stage.isSurvival
+    ? { pointsToWin: stage.pointsToWin ?? 7, setsToWin: stage.setsToWin ?? 1 }
+    : null;
+
   matchEngine.dispatchAction(
-    { type: 'START_MATCH', initialServingTeam: 'player' },
+    { type: 'START_MATCH', initialServingTeam: 'player', rules },
     buildActorsSnapshot()
   );
   tpsCamera.snapTo(playerTeam.getActiveAthlete().position);

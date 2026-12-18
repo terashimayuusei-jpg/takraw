@@ -11,7 +11,7 @@
 const SAVE_STORAGE_KEY = 'sepak_takraw_3d_save_v1';
 const STAT_KEYS = ['POW', 'JMP', 'SPD', 'FLX'];
 const ROLES = ['tekong', 'feeder', 'killer'];
-const MAX_STAT_VALUE = 99;
+const MAX_STAT_VALUE = 100;
 const INITIAL_BONUS_EXP = 150;
 
 const ROLE_META = Object.freeze({
@@ -64,6 +64,10 @@ const TITLES = Object.freeze([
   // オンライン対戦（STEP 12 連動）
   { id: 'online_match_50', name: '電脳', cond: 'オンライン対戦を50試合プレイ', color: '#38BDF8' },
   { id: 'online_win_50', name: '超！電脳王', cond: 'オンライン対戦で50勝を達成', color: '#F43F5E' },
+
+  // 連勝チャレンジ
+  { id: 'survival_5', name: '連勝', cond: '連勝チャレンジで5連勝を達成', color: '#38D9A9' },
+  { id: 'survival_10', name: '電脳サバイバー', cond: '連勝チャレンジで10連勝を達成', color: '#C6F91F' },
 ]);
 /* ============================================================================
  * カスタムSVGアセット群（絵文字ゼロ・高精細ベクター統一）
@@ -285,6 +289,7 @@ export class MenuFlow {
     this.onLineupChanged = onLineupChanged;
     this.onReturnToMenu = onReturnToMenu;
     this.onScreenChanged = onScreenChanged;
+    this.getMatchSnapshot = getMatchSnapshot;
 
     this.saveData = this._loadSave();
     this.currentScreen = 'title';
@@ -295,6 +300,7 @@ export class MenuFlow {
     this.selectedRole = 'killer';
     this.pendingDeltas = this._emptyStatBlock();
     this.lastResultData = null;
+    this.currentSurvivalStreak = 0;
     this._toastTimer = null;
 
     this._injectStyles();
@@ -351,6 +357,7 @@ export class MenuFlow {
       shutoutStageIds: [],
       online: { matches: 0, wins: 0 },
       records: { wins: 0, losses: 0 },
+      bestSurvivalStreak: 0,
     };
   }
 
@@ -418,36 +425,38 @@ export class MenuFlow {
         lineup,
         statUpgrades,
         customUniform: {
-          ...fallback.customUniform,
-          ...(parsed.customUniform && typeof parsed.customUniform === 'object'
-            ? parsed.customUniform
-            : {}),
-        unlockedTitleIds: Array.isArray(parsed.unlockedTitleIds) && parsed.unlockedTitleIds.length
-          ? [...new Set(['cyber_rookie', ...parsed.unlockedTitleIds])]
-          : ['cyber_rookie'],
-        equippedTitleId:
-          typeof parsed.equippedTitleId === 'string' &&
-          TITLES.some((t) => t.id === parsed.equippedTitleId)
-            ? parsed.equippedTitleId
-            : 'cyber_rookie',
-        careerStats: {
-          rolling: Math.max(0, Number(parsed.careerStats?.rolling) || 0),
-          scissors: Math.max(0, Number(parsed.careerStats?.scissors) || 0),
-          block: Math.max(0, Number(parsed.careerStats?.block) || 0),
-          ace: Math.max(0, Number(parsed.careerStats?.ace) || 0),
-        },
-        },
-        records: {
-          wins: Math.max(0, Number(parsed.records?.wins) || 0),
-          losses: Math.max(0, Number(parsed.records?.losses) || 0),
-        },
-        shutoutStageIds: Array.isArray(parsed.shutoutStageIds)
-          ? parsed.shutoutStageIds.filter((id) => this.stageMap.has(id))
-          : [],
-        online: {
-          matches: Math.max(0, Number(parsed.online?.matches) || 0),
-          wins: Math.max(0, Number(parsed.online?.wins) || 0),
-        },
+       ...fallback.customUniform,
+       ...(parsed.customUniform && typeof parsed.customUniform === 'object'
+         ? parsed.customUniform
+         : {}),
+     },
+     unlockedTitleIds:
+       Array.isArray(parsed.unlockedTitleIds) && parsed.unlockedTitleIds.length
+         ? [...new Set(['cyber_rookie', ...parsed.unlockedTitleIds])]
+         : ['cyber_rookie'],
+     equippedTitleId:
+       typeof parsed.equippedTitleId === 'string' &&
+       TITLES.some((t) => t.id === parsed.equippedTitleId)
+         ? parsed.equippedTitleId
+         : 'cyber_rookie',
+     careerStats: {
+       rolling: Math.max(0, Number(parsed.careerStats?.rolling) || 0),
+       scissors: Math.max(0, Number(parsed.careerStats?.scissors) || 0),
+       block: Math.max(0, Number(parsed.careerStats?.block) || 0),
+       ace: Math.max(0, Number(parsed.careerStats?.ace) || 0),
+     },
+     bestSurvivalStreak: Math.max(0, Number(parsed.bestSurvivalStreak) || 0),
+     records: {
+       wins: Math.max(0, Number(parsed.records?.wins) || 0),
+       losses: Math.max(0, Number(parsed.records?.losses) || 0),
+     },
+     shutoutStageIds: Array.isArray(parsed.shutoutStageIds)
+       ? parsed.shutoutStageIds.filter((id) => this.stageMap.has(id))
+       : [],
+     online: {
+       matches: Math.max(0, Number(parsed.online?.matches) || 0),
+       wins: Math.max(0, Number(parsed.online?.wins) || 0),
+     },
       };
     } catch {
       return fallback;
@@ -617,6 +626,8 @@ export class MenuFlow {
       { id: 'ovr100_all', ok: this.characters.length > 0 && ovr100Count >= this.characters.length },
       { id: 'online_match_50', ok: on.matches >= 50 },
       { id: 'online_win_50', ok: on.wins >= 50 },
+      { id: 'survival_5', ok: (this.saveData.bestSurvivalStreak || 0) >= 5 },
+      { id: 'survival_10', ok: (this.saveData.bestSurvivalStreak || 0) >= 10 },
     ];
 
     const newlyUnlocked = [];
@@ -632,6 +643,85 @@ export class MenuFlow {
 
   getStageByIndex(index) {
     return this.stages[index] || this.stages[0] || null;
+  }
+
+  _createSurvivalStage(streak = 0) {
+    const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    const baseStage = pickRandom(this.stages.filter((s) => s.id !== 'stage_7_alien')) || this.stages[0];
+
+    // 連勝数に応じてステータスを 55〜99 へ段階的に引き上げ
+    const statMin = Math.min(92, 52 + streak * 5);
+    const statMax = Math.min(99, 64 + streak * 5);
+    const randStat = () =>
+      Math.floor(statMin + Math.random() * Math.max(1, statMax - statMin + 1));
+
+    const buildMember = (role) => {
+      const pool = this.characters.filter((c) => c.role === role);
+      const picked = pool.length ? pickRandom(pool) : null;
+      return {
+        name: picked ? picked.name : role.toUpperCase(),
+        stats: {
+          POW: randStat(),
+          JMP: randStat(),
+          SPD: randStat(),
+          FLX: randStat(),
+        },
+      };
+    };
+
+    // 連勝数に応じてAIを段階強化（0連勝=入門、8連勝以降=王者級）
+    const level = Math.min(1, streak / 8);
+    const lerp = (a, b, t) => +(a + (b - a) * t).toFixed(3);
+
+    return {
+      id: `survival_${streak + 1}`,
+      isSurvival: true,
+      survivalMatchNumber: streak + 1,
+      setsToWin: 1,
+      pointsToWin: 7,
+      stageNumber: streak + 1,
+      countryCode: baseStage.countryCode || 'CYB',
+      name: `SURVIVAL #${streak + 1}`,
+      nameJa: `連勝チャレンジ 第${streak + 1}戦`,
+      teamName: `CYBER MIX #${streak + 1}`,
+      styleTag: `連勝ボーナス ×${(1 + Math.min(1.5, streak * 0.2)).toFixed(1)}`,
+      difficulty: Math.min(6, 1 + Math.floor(streak / 2)),
+      uniform: baseStage.uniform,
+      roster: {
+        tekong: buildMember('tekong'),
+        feeder: buildMember('feeder'),
+        killer: buildMember('killer'),
+      },
+      aiProfile: {
+        name: `SURVIVAL LV.${streak + 1}`,
+        reactionDelay: lerp(0.42, 0.1, level),
+        moveSpeedScale: lerp(0.66, 0.97, level),
+        receiveReach: lerp(1.25, 1.74, level),
+        receiveMissRate: lerp(0.28, 0.04, level),
+        highTossPreference: 0.48,
+        openSpaceAwareness: lerp(0.3, 0.92, level),
+        attackWeights: { rolling: lerp(0.3, 0.6, level), scissors: lerp(0.7, 0.4, level) },
+        attackErrorRate: lerp(0.16, 0.02, level),
+        blockReadSkill: lerp(0.28, 0.9, level),
+        blockReactionDelay: lerp(0.4, 0.1, level),
+        blockJumpTimingSkill: lerp(0.32, 0.9, level),
+        servePowerRange: [lerp(0.5, 0.86, level), lerp(0.68, 1.0, level)],
+        serveAimSkill: lerp(0.3, 0.9, level),
+        serveWaitDelay: lerp(1.05, 0.7, level),
+      },
+    };
+  }
+
+  _startSurvivalMatch(resetStreak = false) {
+    if (resetStreak) this.currentSurvivalStreak = 0;
+    const stage = this._createSurvivalStage(this.currentSurvivalStreak);
+    this.hideForMatch();
+    if (this.onStartMatch) {
+      this.onStartMatch({
+        stage,
+        lineupCharacters: this.getActiveLineupCharacters(),
+      });
+    }
   }
 
   _isStageVisible(stage) {
@@ -706,7 +796,34 @@ export class MenuFlow {
     cs.block += pStats.block || 0;
     cs.ace += pStats.ace || 0;
 
-    if (isWin) {
+    const isSurvival = Boolean(stage.isSurvival);
+    let survivalStreakAfter = this.currentSurvivalStreak;
+    let isNewBestStreak = false;
+
+    if (isSurvival) {
+      if (isWin) {
+        this.saveData.records.wins += 1;
+        this.currentSurvivalStreak += 1;
+        survivalStreakAfter = this.currentSurvivalStreak;
+        if (survivalStreakAfter > (this.saveData.bestSurvivalStreak || 0)) {
+          this.saveData.bestSurvivalStreak = survivalStreakAfter;
+          isNewBestStreak = true;
+        }
+        const mult = 1 + Math.min(1.5, (survivalStreakAfter - 1) * 0.2);
+        earnedBase = Math.round(160 * mult);
+        techBonus =
+          (pStats.rolling || 0) * 18 +
+          (pStats.scissors || 0) * 14 +
+          (pStats.block || 0) * 22 +
+          (pStats.ace || 0) * 20;
+      } else {
+        this.saveData.records.losses += 1;
+        survivalStreakAfter = this.currentSurvivalStreak;
+        this.currentSurvivalStreak = 0;
+        earnedBase = 40;
+        techBonus = (pStats.points || 0) * 4;
+      }
+    } else if (isWin) {
       this.saveData.records.wins += 1;
       earnedBase = baseExp;
       techBonus =
@@ -756,6 +873,9 @@ export class MenuFlow {
     );
     const newlyUnlockedTitles = this._evaluateTitles({ stage, isWin, totalConceded });
 
+    this.saveData.exp += totalExp;
+    this._persistSave();
+
     const nextStage =
       stageIdx + 1 < this.stages.length &&
       stageIdx + 1 <= this.saveData.highestUnlockedStageIndex
@@ -779,6 +899,9 @@ export class MenuFlow {
       newlyUnlockedStage,
       newlyUnlockedChars,
       newlyUnlockedTitles,
+      isSurvival,
+      survivalStreakAfter,
+      isNewBestStreak,
       isAllCleared: isWin && stageIdx === this.stages.length - 1,
     };
 
@@ -1172,8 +1295,20 @@ export class MenuFlow {
               </span>
             </button>
 
-            <button type="button" class="st-nav-item is-locked" data-action="go-online">
+            <button type="button" class="st-nav-item" data-action="go-survival">
               <span class="st-nav-index">03</span>
+              <span class="st-nav-body">
+                <span class="st-nav-label">SURVIVAL MODE</span>
+                <span class="st-nav-sub">エンドレス連勝チャレンジ・EXP倍率UP</span>
+              </span>
+              <span class="st-nav-right">
+                <span class="st-nav-stat">BEST ${this.saveData.bestSurvivalStreak || 0}</span>
+                ${svgArrowRight(16)}
+              </span>
+            </button>
+
+            <button type="button" class="st-nav-item is-locked" data-action="go-online">
+              <span class="st-nav-index">04</span>
               <span class="st-nav-body">
                 <span class="st-nav-label">ONLINE MATCH</span>
                 <span class="st-nav-sub">リアルタイム通信対戦</span>
@@ -1243,6 +1378,9 @@ export class MenuFlow {
         '完全に初期化',
         () => this.resetSaveData()
       );
+    };
+    this.overlayEl.querySelector('[data-action="go-survival"]').onclick = () => {
+      this._startSurvivalMatch(true);
     };
   }
 
@@ -1780,9 +1918,12 @@ export class MenuFlow {
       newlyUnlockedStage,
       newlyUnlockedChars = [],
       newlyUnlockedTitles = [],
-
       isAllCleared,
+      isSurvival = false,
+      survivalStreakAfter = 0,
+      isNewBestStreak = false,
     } = res;
+
     const ps = snapshot.stats?.player || {};
     const jersey = toCssColor(stage.uniform?.jerseyColor, '#E8B931');
     const trim = toCssColor(stage.uniform?.jerseyTrimColor, '#F4F3EE');
@@ -1792,6 +1933,22 @@ export class MenuFlow {
       .join('');
 
     const unlockCards = [];
+
+    if (isSurvival) {
+      unlockCards.push(`
+        <div class="st-unlock-row ${isWin ? 'is-stage' : 'is-champ'}">
+          <span class="st-unlock-icon">${svgCrown(13)}</span>
+          <span>
+            ${
+              isWin
+                ? `SURVIVAL STREAK // <strong>${survivalStreakAfter} 連勝中！${isNewBestStreak ? ' (NEW RECORD!)' : ''}</strong>`
+                : `SURVIVAL FINISHED // <strong>最終記録 ${survivalStreakAfter} 連勝 (BEST: ${this.saveData.bestSurvivalStreak || 0})</strong>`
+            }
+          </span>
+        </div>
+      `);
+    }
+
     if (newlyUnlockedStage) {
       unlockCards.push(`
         <div class="st-unlock-row is-stage">
@@ -1800,6 +1957,7 @@ export class MenuFlow {
         </div>
       `);
     }
+
     for (const ch of newlyUnlockedChars) {
       const isSpecial = ch.unlockCondition && ch.unlockCondition.type !== 'stage_clear';
       unlockCards.push(`
@@ -1809,8 +1967,7 @@ export class MenuFlow {
         </div>
       `);
     }
-    // _renderResultScreen() の分割代入に newlyUnlockedTitles = [], を追加し、
-    // newlyUnlockedChars のループのすぐ下に以下を追加
+
     for (const t of newlyUnlockedTitles) {
       unlockCards.push(`
         <div class="st-unlock-row is-champ">
@@ -1819,14 +1976,19 @@ export class MenuFlow {
         </div>
       `);
     }
+
     if (isAllCleared) {
       unlockCards.push(`
         <div class="st-unlock-row is-champ">
           <span class="st-unlock-icon">${svgCrown(14)}</span>
-          <span>WORLD CIRCUIT CHAMPION // <strong>全6カ国完全制覇</strong></span>
+          <span>WORLD CIRCUIT CHAMPION // <strong>完全制覇</strong></span>
         </div>
       `);
     }
+
+    const bannerTitle = isSurvival
+      ? `FULL TIME // ${stage.nameJa}`
+      : `FULL TIME // STAGE 0${stage.stageNumber} ${stage.nameJa}`;
 
     this.overlayEl.innerHTML = `
       <div class="st-result-stage st-enter">
@@ -1835,7 +1997,7 @@ export class MenuFlow {
             <div class="st-res-banner-left">
               <div class="st-res-kicker">
                 ${svgFlag(stage.countryCode, jersey, trim)}
-                <span>FULL TIME // STAGE 0${stage.stageNumber} ${stage.nameJa}</span>
+                <span>${bannerTitle}</span>
               </div>
               <div class="st-res-verdict">${isWin ? 'VICTORY' : 'DEFEAT'}</div>
             </div>
@@ -1881,13 +2043,23 @@ export class MenuFlow {
           <div class="st-res-actions">
             <button type="button" class="st-btn st-btn-ghost" data-action="to-menu">メニューへ</button>
             <button type="button" class="st-btn st-btn-outline" data-action="to-team">育成へ</button>
-            <button type="button" class="st-btn st-btn-gold" data-action="rematch">再戦</button>
             ${
-              nextStage
-                ? `<button type="button" class="st-btn st-btn-volt" data-action="next-stage">
-                    次へ (${nextStage.countryCode}) ${svgArrowRight(14)}
-                  </button>`
-                : ''
+              isSurvival
+                ? isWin
+                  ? `<button type="button" class="st-btn st-btn-volt" data-action="next-survival">
+                      次の相手へ (${survivalStreakAfter + 1}戦目) ${svgArrowRight(14)}
+                    </button>`
+                  : `<button type="button" class="st-btn st-btn-gold" data-action="retry-survival">
+                      最初から再挑戦
+                    </button>`
+                : `<button type="button" class="st-btn st-btn-gold" data-action="rematch">再戦</button>
+                   ${
+                     nextStage
+                       ? `<button type="button" class="st-btn st-btn-volt" data-action="next-stage">
+                           次へ (${nextStage.countryCode}) ${svgArrowRight(14)}
+                         </button>`
+                       : ''
+                   }`
             }
           </div>
         </div>
@@ -1898,19 +2070,25 @@ export class MenuFlow {
       if (this.onReturnToMenu) this.onReturnToMenu();
       this.showScreen('title');
     };
+
     this.overlayEl.querySelector('[data-action="to-team"]').onclick = () => {
       if (this.onReturnToMenu) this.onReturnToMenu();
       this.showScreen('team');
     };
-    this.overlayEl.querySelector('[data-action="rematch"]').onclick = () => {
-      this.hideForMatch();
-      if (this.onStartMatch) {
-        this.onStartMatch({
-          stage,
-          lineupCharacters: this.getActiveLineupCharacters(),
-        });
-      }
-    };
+
+    const rematchBtn = this.overlayEl.querySelector('[data-action="rematch"]');
+    if (rematchBtn) {
+      rematchBtn.onclick = () => {
+        this.hideForMatch();
+        if (this.onStartMatch) {
+          this.onStartMatch({
+            stage,
+            lineupCharacters: this.getActiveLineupCharacters(),
+          });
+        }
+      };
+    }
+
     const nextBtn = this.overlayEl.querySelector('[data-action="next-stage"]');
     if (nextBtn && nextStage) {
       nextBtn.onclick = () => {
@@ -1923,6 +2101,16 @@ export class MenuFlow {
           });
         }
       };
+    }
+
+    const nextSurvBtn = this.overlayEl.querySelector('[data-action="next-survival"]');
+    if (nextSurvBtn) {
+      nextSurvBtn.onclick = () => this._startSurvivalMatch(false);
+    }
+
+    const retrySurvBtn = this.overlayEl.querySelector('[data-action="retry-survival"]');
+    if (retrySurvBtn) {
+      retrySurvBtn.onclick = () => this._startSurvivalMatch(true);
     }
   }
 
