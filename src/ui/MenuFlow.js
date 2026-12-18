@@ -532,6 +532,18 @@ export class MenuFlow {
     return this.stages[index] || this.stages[0] || null;
   }
 
+  _isStageVisible(stage) {
+    if (!stage) return false;
+    if (stage.id === 'stage_7_alien') {
+      return this.saveData.clearedStageIds.includes('stage_6_thailand');
+    }
+    return true;
+  }
+
+  getVisibleStages() {
+    return this.stages.filter((s) => this._isStageVisible(s));
+  }
+
   /* ========================================================================
    * 試合結果記録（EXP付与・次ステージ解放・選手解放・リザルト表示）
    * ======================================================================== */
@@ -1019,7 +1031,7 @@ export class MenuFlow {
 
   _renderTitleScreen() {
     const cleared = this.saveData.clearedStageIds.length;
-    const totalStages = this.stages.length;
+    const totalStages = this.getVisibleStages().length;
     const nextStage = this.getStageByIndex(
       Math.min(this.saveData.highestUnlockedStageIndex, Math.max(0, totalStages - 1))
     );
@@ -1168,6 +1180,7 @@ export class MenuFlow {
 
     const stageRowsHtml = this.stages
       .map((stage, idx) => {
+        if (!this._isStageVisible(stage)) return '';
         const unlocked = idx <= this.saveData.highestUnlockedStageIndex;
         const cleared = this.saveData.clearedStageIds.includes(stage.id);
         const active = idx === this.selectedStageIndex;
@@ -1236,7 +1249,7 @@ export class MenuFlow {
             </button>
             <div class="st-header-title">
               <span class="st-header-kicker">CHAMPIONSHIP CIRCUIT</span>
-              <h2>WORLD TOUR <em>${this.saveData.clearedStageIds.length}/${this.stages.length}</em></h2>
+              <h2>WORLD TOUR <em>${this.saveData.clearedStageIds.length}/${this.getVisibleStages().length}</em></h2>
             </div>
           </div>
           <div class="st-header-right">
