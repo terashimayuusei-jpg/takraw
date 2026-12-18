@@ -1228,9 +1228,10 @@ export class MatchEngine {
 
     const wScore = this.scores[winner];
     const lScore = this.scores[MatchEngine.opposite(winner)];
-    const wonSet =
-      wScore >= this.rules.pointsToWin &&
-      (wScore - lScore >= 2 || wScore >= this.rules.maxSetPoints);
+    const isDeuceSet = lScore >= this.rules.deuceStart;
+    const wonSet = isDeuceSet
+      ? wScore >= this.rules.maxSetPoints
+      : wScore >= this.rules.pointsToWin;
 
     const presentation = REASON_PRESENTATION[reason] || REASON_PRESENTATION.POINT;
 

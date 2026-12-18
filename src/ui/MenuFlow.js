@@ -2270,7 +2270,7 @@ export class MenuFlow {
         width: min(410px, 50vw);
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 10px;
         z-index: 2;
       }
 
@@ -2315,16 +2315,16 @@ export class MenuFlow {
       .st-nav-stack {
         display: flex;
         flex-direction: column;
-        gap: 8px;
+        gap: 5px;
       }
       .st-nav-item {
         position: relative;
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 10px;
         width: 100%;
         text-align: left;
-        padding: 11px 16px 11px 14px;
+        padding: 7px 14px 7px 12px;
         background: rgba(17, 21, 28, 0.86);
         border: 1px solid var(--st-line);
         border-left: 3px solid var(--st-line-strong);
@@ -2367,19 +2367,19 @@ export class MenuFlow {
       }
       .st-nav-label {
         font-family: var(--st-font-display);
-        font-size: clamp(19px, 2.5vw, 24px);
+        font-size: clamp(15px, 2.1vw, 20px);
         font-weight: 800;
         font-style: italic;
         letter-spacing: 0.04em;
         line-height: 1.05;
       }
       .st-nav-sub {
-        font-size: 10.5px;
+        font-size: 9.5px;
         color: var(--st-muted);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
-        margin-top: 2px;
+        margin-top: 1px;
       }
       .st-nav-right {
         display: flex;
@@ -3410,8 +3410,12 @@ export class MenuFlow {
       }
 
       @media (max-height: 430px) {
-        .st-title-rail { gap: 10px; }
-        .st-nav-item { padding: 8px 12px; }
+        .st-title-stage { padding-top: 8px; padding-bottom: 34px; }
+        .st-title-rail { gap: 6px; }
+        .st-wordmark { font-size: clamp(16px, 2.6vw, 22px); }
+        .st-nav-stack { gap: 4px; }
+        .st-nav-item { padding: 5px 10px; }
+        .st-nav-sub { display: none; }
         .st-page-shell { gap: 6px; padding-top: 6px; padding-bottom: 6px; }
         .st-header { padding-bottom: 5px; }
         .st-nation-card { padding: 7px 8px; }
