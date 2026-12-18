@@ -1032,24 +1032,28 @@ export class MenuFlow {
         <div class="st-modal-title">操作ガイド</div>
         <div class="st-ctrl-list">
           <div class="st-ctrl-row">
-            <strong>SERVE（上スワイプ）</strong>
-            <span>画面タップで右前衛からトス要求 → ボールが来たら<strong>上へスワイプ</strong>してコース＆威力指定で発射。</span>
+            <strong>サーブ</strong>
+            <span><strong>画面タップ → 上スワイプ</strong>してコースと威力を決めて発射！</span>
           </div>
           <div class="st-ctrl-row">
-            <strong>SERVE RECEIVE（画面タップ）</strong>
-            <span>相手サーブ飛来中に<strong>タイミングよく画面タップ</strong>（PC: SPACE / J）。FLXが高いほど許容幅が拡大。</span>
+            <strong>サーブレシーブ</strong>
+            <span>飛んできたボールを<strong>タイミングよくタップ！</strong>ボールの落下地点にレシーバーがいないと上がらない。レシーバーはボールの飛んでくる方向によって自動で選ばれるぞ！</span>
           </div>
           <div class="st-ctrl-row">
-            <strong>2nd TOSS（スワイプ）</strong>
-            <span>右画面を<strong>上へスワイプ</strong>（短＝速攻 / 長＝高トス、左右でコース振り分け）。</span>
+            <strong>トス</strong>
+            <span>右画面を<strong>上へスワイプ</strong>（短＝速攻 / 長＝高いトス、左右でコース振り分け）。</span>
           </div>
           <div class="st-ctrl-row">
-            <strong>3rd ATTACK（2段階ジャンプ）</strong>
-            <span>中央の<strong>「ジャンプ」</strong>（K / SPACE）で跳躍 → 滞空中に<strong>「シザース」</strong>（J）または2.5m以上で<strong>「ローリング」</strong>（L）。</span>
+            <strong>アタック</strong>
+            <span>中央の<strong>「ジャンプ」</strong>で跳躍 → 滞空中に<strong>「シザース」</strong>または<strong>「ローリング」</strong>。アタック入力時の左スティック入力方向でアタックの方向が決定！</span>
           </div>
           <div class="st-ctrl-row">
-            <strong>DEFENSE &amp; BLOCK</strong>
-            <span>左スティック（WASD）で移動。ネット際で<strong>ブロック</strong>（L）。ワンタッチは自陣1タッチ消費として即2ndトスへ移行。</span>
+            <strong>ブロック</strong>
+            <span>ネット際に近づいて<strong>ジャンプ（真ん中ボタン）</strong>。</span>
+          </div>
+          <div class="st-ctrl-row">
+            <strong>能力値</strong>
+            <span><strong>POW</strong>：球速、<strong>JMP</strong>：打点/ブロック高さ、<strong>SPD</strong>：移動速度、<strong>FLX</strong>：QTE緩和。</span>
           </div>
         </div>
         <div class="st-modal-actions">
