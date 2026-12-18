@@ -2540,12 +2540,12 @@ export class MenuFlow {
         margin: 0 auto;
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 6px;
         padding:
-          max(10px, env(safe-area-inset-top))
-          max(16px, env(safe-area-inset-right))
-          max(10px, env(safe-area-inset-bottom))
-          max(16px, env(safe-area-inset-left));
+          max(5px, env(safe-area-inset-top))
+          max(12px, env(safe-area-inset-right))
+          max(6px, env(safe-area-inset-bottom))
+          max(12px, env(safe-area-inset-left));
         box-sizing: border-box;
       }
 
@@ -2553,43 +2553,36 @@ export class MenuFlow {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
-        padding-bottom: 8px;
+        gap: 8px;
+        padding-bottom: 4px;
         border-bottom: 1px solid var(--st-line);
         flex-shrink: 0;
       }
       .st-header-left, .st-header-right {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 6px;
       }
       .st-back-btn {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
-        padding: 6px 11px;
+        gap: 4px;
+        padding: 4px 8px;
         background: var(--st-panel);
         border: 1px solid var(--st-line-strong);
         color: var(--st-ink);
         font-family: var(--st-font-display);
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 800;
-        letter-spacing: 0.1em;
+        letter-spacing: 0.08em;
         cursor: pointer;
       }
       .st-back-btn:hover { border-color: var(--st-gold); color: var(--st-gold); }
-      .st-header-kicker {
-        display: block;
-        font-family: var(--st-font-display);
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.18em;
-        color: var(--st-gold);
-      }
+      .st-header-kicker { display: none; }
       .st-header-title h2 {
         margin: 0;
         font-family: var(--st-font-display);
-        font-size: clamp(19px, 2.8vw, 26px);
+        font-size: clamp(16px, 2.2vw, 20px);
         font-weight: 800;
         font-style: italic;
         line-height: 1;
@@ -2598,21 +2591,21 @@ export class MenuFlow {
       .st-header-title h2 em {
         font-style: normal;
         color: var(--st-volt);
-        font-size: 16px;
-        margin-left: 6px;
+        font-size: 14px;
+        margin-left: 4px;
       }
       .st-exp-chip {
         display: inline-flex;
         align-items: baseline;
-        gap: 7px;
-        padding: 4px 12px;
+        gap: 5px;
+        padding: 2px 8px;
         background: var(--st-panel);
         border: 1px solid rgba(232, 185, 49, 0.45);
         font-family: var(--st-font-display);
       }
-      .st-exp-chip span { font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: var(--st-gold); }
-      .st-exp-chip strong { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
-      .st-exp-delta { font-style: normal; font-size: 13px; font-weight: 800; color: var(--st-volt); }
+      .st-exp-chip span { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; color: var(--st-gold); }
+      .st-exp-chip strong { font-size: 14px; font-weight: 800; font-variant-numeric: tabular-nums; }
+      .st-exp-delta { font-style: normal; font-size: 12px; font-weight: 800; color: var(--st-volt); }
 
       .st-block-label {
         font-family: var(--st-font-display);
@@ -2818,8 +2811,8 @@ export class MenuFlow {
         flex: 1;
         min-height: 0;
         display: grid;
-        grid-template-columns: 0.96fr 1.44fr;
-        gap: 12px;
+        grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.56fr);
+        gap: 8px;
       }
       .st-team-col-left, .st-team-col-right {
         background: var(--st-panel);
@@ -2829,21 +2822,23 @@ export class MenuFlow {
         flex-direction: column;
         gap: 8px;
         min-height: 0;
+        min-width: 0;
+        overflow: hidden;
       }
 
       .st-court-box {
         position: relative;
-        height: 128px;
+        height: 94px;
         flex-shrink: 0;
         background: #0D1117;
         border: 1px solid var(--st-line);
       }
       .st-court-label {
         position: absolute;
-        top: 3px;
-        left: 7px;
+        top: 2px;
+        left: 6px;
         font-family: var(--st-font-display);
-        font-size: 9.5px;
+        font-size: 9px;
         font-weight: 700;
         letter-spacing: 0.14em;
         color: var(--st-muted);
@@ -2855,8 +2850,8 @@ export class MenuFlow {
         transform: translate(-50%, -50%);
         display: flex;
         align-items: center;
-        gap: 6px;
-        padding: 4px 8px 4px 5px;
+        gap: 5px;
+        padding: 3px 6px 3px 4px;
         background: rgba(17, 21, 28, 0.94);
         border: 1px solid var(--st-line-strong);
         color: var(--st-ink);
@@ -2877,12 +2872,12 @@ export class MenuFlow {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        width: 22px;
-        height: 22px;
+        width: 19px;
+        height: 19px;
         background: var(--role-color);
         color: #090B0E;
         font-family: var(--st-font-display);
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 800;
       }
       .st-node-info {
@@ -2891,11 +2886,11 @@ export class MenuFlow {
         text-align: left;
         line-height: 1.05;
       }
-      .st-node-info strong { font-size: 11px; font-weight: 900; }
+      .st-node-info strong { font-size: 10.5px; font-weight: 900; }
       .st-node-info em {
         font-style: normal;
         font-family: var(--st-font-display);
-        font-size: 10px;
+        font-size: 9.5px;
         font-weight: 700;
         color: var(--st-gold);
       }
@@ -2905,7 +2900,7 @@ export class MenuFlow {
         min-height: 0;
         display: flex;
         flex-direction: column;
-        gap: 5px;
+        gap: 4px;
       }
       .st-roster-list {
         flex: 1;
@@ -2913,18 +2908,20 @@ export class MenuFlow {
         overflow-y: auto;
         display: flex;
         flex-direction: column;
-        gap: 5px;
+        gap: 3px;
+        padding-right: 2px;
       }
       .st-roster-item {
         display: flex;
         align-items: center;
-        gap: 9px;
+        gap: 7px;
         text-align: left;
-        padding: 7px 9px;
+        padding: 4px 7px;
         background: var(--st-panel-2);
         border: 1px solid var(--st-line);
         color: var(--st-ink);
         cursor: pointer;
+        flex-shrink: 0;
       }
       .st-roster-item.is-equipped {
         border-color: var(--st-volt);
@@ -2932,34 +2929,42 @@ export class MenuFlow {
       }
       .st-roster-item.is-locked { opacity: 0.45; cursor: not-allowed; }
       .st-kit-chip {
-        width: 14px;
-        height: 28px;
-        border-bottom: 5px solid #fff;
+        width: 10px;
+        height: 20px;
+        border-bottom: 4px solid #fff;
         flex-shrink: 0;
       }
       .st-roster-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-      .st-roster-name { font-size: 12.5px; font-weight: 900; display: flex; align-items: center; gap: 5px; }
-      .st-roster-name small { font-size: 10px; font-weight: 500; color: var(--st-muted); }
+      .st-roster-name {
+        font-size: 11.5px;
+        font-weight: 900;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        line-height: 1.15;
+      }
+      .st-roster-name small { font-size: 9.5px; font-weight: 500; color: var(--st-muted); }
       .st-in-badge {
-        padding: 1px 5px;
+        padding: 0px 4px;
         background: var(--st-volt);
         color: #090B0E;
         font-family: var(--st-font-display);
-        font-size: 9.5px;
+        font-size: 9px;
         font-weight: 800;
         letter-spacing: 0.08em;
       }
       .st-roster-sub {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        font-size: 10px;
+        display: block;
+        font-size: 9.5px;
         color: var(--st-muted);
-        margin-top: 2px;
+        margin-top: 1px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .st-roster-ovr {
         font-family: var(--st-font-display);
-        font-size: 18px;
+        font-size: 15px;
         font-weight: 800;
         color: var(--st-gold);
       }
@@ -2968,56 +2973,65 @@ export class MenuFlow {
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 10px;
-        padding-bottom: 7px;
+        gap: 8px;
+        padding-bottom: 5px;
         border-bottom: 1px solid var(--st-line);
+        flex-shrink: 0;
       }
+      .st-profile-id { min-width: 0; flex: 1; }
       .st-profile-role {
         font-family: var(--st-font-display);
-        font-size: 11px;
+        font-size: 10px;
         font-weight: 800;
         letter-spacing: 0.14em;
       }
       .st-profile-name {
         font-family: var(--st-font-display);
-        font-size: 24px;
+        font-size: clamp(18px, 2.3vw, 22px);
         font-weight: 800;
         line-height: 1.05;
         letter-spacing: 0.03em;
       }
       .st-profile-name span {
         font-family: var(--st-font-body);
-        font-size: 12px;
+        font-size: 11px;
         font-weight: 700;
         color: var(--st-muted);
-        margin-left: 6px;
+        margin-left: 5px;
       }
-      .st-profile-bio { font-size: 10.5px; color: #C2C7D1; margin-top: 2px; }
+      .st-profile-bio {
+        font-size: 10px;
+        color: #C2C7D1;
+        margin-top: 1px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
       .st-ovr-box {
         display: flex;
         flex-direction: column;
         align-items: flex-end;
-        padding: 3px 10px;
+        padding: 2px 8px;
         background: var(--st-panel-2);
         border-right: 3px solid var(--st-gold);
         flex-shrink: 0;
       }
       .st-ovr-box span {
         font-family: var(--st-font-display);
-        font-size: 10px;
+        font-size: 9.5px;
         font-weight: 700;
         letter-spacing: 0.14em;
         color: var(--st-muted);
       }
       .st-ovr-box strong {
         font-family: var(--st-font-display);
-        font-size: 26px;
+        font-size: 22px;
         font-weight: 800;
         line-height: 0.95;
       }
       .st-ovr-box strong em {
         font-style: normal;
-        font-size: 15px;
+        font-size: 13px;
         color: var(--st-volt);
         margin-left: 2px;
       }
@@ -3025,9 +3039,11 @@ export class MenuFlow {
       .st-training-grid {
         flex: 1;
         min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
         display: grid;
-        grid-template-columns: 185px 1fr;
-        gap: 10px;
+        grid-template-columns: 126px minmax(0, 1fr);
+        gap: 8px;
         align-items: center;
       }
       .st-radar-wrap {
@@ -3035,32 +3051,34 @@ export class MenuFlow {
         align-items: center;
         justify-content: center;
         height: 100%;
+        max-height: 144px;
         background: #0D1117;
         border: 1px solid var(--st-line);
       }
-      .st-radar-svg { width: 100%; max-height: 178px; display: block; }
+      .st-radar-svg { width: 100%; max-height: 136px; display: block; }
       .st-radar-poly { transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
 
       .st-train-list {
+        min-width: 0;
         display: flex;
         flex-direction: column;
-        justify-content: space-between;
-        gap: 9px;
+        justify-content: center;
+        gap: 6px;
       }
       .st-train-row {
         display: grid;
-        grid-template-columns: 82px 1fr 48px 86px;
+        grid-template-columns: 36px minmax(28px, 1fr) 44px auto;
         align-items: center;
-        gap: 7px;
+        gap: 6px;
       }
-      .st-train-key-col { display: flex; flex-direction: column; line-height: 1.1; }
+      .st-train-key-col { display: flex; flex-direction: column; line-height: 1.05; }
       .st-train-key {
         font-family: var(--st-font-display);
         font-size: 14px;
         font-weight: 800;
-        letter-spacing: 0.06em;
+        letter-spacing: 0.04em;
       }
-      .st-train-desc { font-size: 9px; color: var(--st-muted); }
+      .st-train-desc { display: none; }
       .st-train-bar {
         position: relative;
         height: 7px;
@@ -3072,12 +3090,13 @@ export class MenuFlow {
       .st-train-val {
         text-align: right;
         font-family: var(--st-font-display);
-        font-size: 16px;
+        font-size: 15px;
         font-weight: 800;
         font-variant-numeric: tabular-nums;
+        white-space: nowrap;
       }
-      .st-train-next { font-style: normal; font-size: 12px; color: var(--st-volt); margin-left: 2px; }
-      .st-train-btns { display: flex; justify-content: flex-end; gap: 4px; }
+      .st-train-next { font-style: normal; font-size: 11px; color: var(--st-volt); margin-left: 2px; }
+      .st-train-btns { display: flex; justify-content: flex-end; gap: 5px; flex-shrink: 0; }
       .st-qty-btn {
         background: var(--st-panel-2);
         border: 1px solid var(--st-line-strong);
@@ -3085,28 +3104,34 @@ export class MenuFlow {
         font-family: var(--st-font-display);
         font-size: 13px;
         font-weight: 800;
-        padding: 3px 7px;
-        min-width: 26px;
+        padding: 5px 8px;
+        min-width: 30px;
+        min-height: 28px;
         cursor: pointer;
+        touch-action: manipulation;
       }
       .st-qty-btn.is-add {
-        border-color: rgba(198, 249, 31, 0.5);
+        border-color: rgba(198, 249, 31, 0.55);
         color: var(--st-volt);
-        min-width: 52px;
+        min-width: 56px;
       }
       .st-qty-btn.is-add small { font-size: 10px; opacity: 0.85; margin-left: 3px; color: var(--st-ink); }
       .st-qty-btn:disabled { opacity: 0.28; cursor: not-allowed; }
 
       .st-train-footer {
+        flex-shrink: 0;
+        position: relative;
+        z-index: 2;
+        background: var(--st-panel);
         display: flex;
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        padding-top: 7px;
+        padding-top: 6px;
         border-top: 1px solid var(--st-line);
       }
-      .st-train-cost { font-size: 11px; color: var(--st-muted); }
-      .st-train-cost strong { color: var(--st-gold); font-family: var(--st-font-display); font-size: 14px; }
+      .st-train-cost { font-size: 10.5px; color: var(--st-muted); }
+      .st-train-cost strong { color: var(--st-gold); font-family: var(--st-font-display); font-size: 13px; }
       .st-train-actions { display: flex; gap: 6px; }
 
       /* 4. RESULT SCREEN */
@@ -3420,10 +3445,12 @@ export class MenuFlow {
         .st-header { padding-bottom: 5px; }
         .st-nation-card { padding: 7px 8px; }
         .st-scout-panel { padding: 9px 11px; gap: 5px; }
-        .st-court-box { height: 102px; }
-        .st-training-grid { grid-template-columns: 150px 1fr; gap: 8px; }
-        .st-radar-svg { max-height: 148px; }
-        .st-train-row { grid-template-columns: 74px 1fr 44px 80px; gap: 5px; }
+        .st-court-box { height: 78px; }
+        .st-training-grid { grid-template-columns: 104px minmax(0, 1fr); gap: 6px; }
+        .st-radar-wrap { max-height: 112px; }
+        .st-radar-svg { max-height: 106px; }
+        .st-train-list { gap: 4px; }
+        .st-train-row { grid-template-columns: 32px minmax(18px, 1fr) 40px auto; gap: 4px; }
         .st-result-board { padding: 12px 14px; gap: 8px; }
       }
     `;
