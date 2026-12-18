@@ -29,6 +29,17 @@ const STAT_META = Object.freeze({
 
 const STAGE_BASE_EXP = Object.freeze([180, 280, 380, 500, 640, 850, 1200]);
 
+const TITLES = Object.freeze([
+  { id: 'cyber_rookie', name: '電脳の新星', cond: '初期解放', color: '#939AA8' },
+  { id: 'first_win', name: '初陣の蹴撃手', cond: '通算1勝を達成', color: '#38D9A9' },
+  { id: 'rolling_master', name: '空中の支配者', cond: 'ローリング累計15得点', color: '#E8B931' },
+  { id: 'iron_wall', name: '鉄壁の防壁', cond: 'ブロック累計10得点', color: '#60A5FA' },
+  { id: 'ace_server', name: '電光石火のサーブ', cond: 'サービスエース累計10本', color: '#F472B6' },
+  { id: 'shutout_king', name: '無敗の電脳王者', cond: '失点0で試合に勝利', color: '#C6F91F' },
+  { id: 'world_champ', name: '世界制覇の覇者', cond: 'タイ代表（ST.6）を撃破', color: '#F59E0B' },
+  { id: 'galaxy_hero', name: '銀河の守護神', cond: '宇宙からの刺客（ST.7）を撃破', color: '#A855F7' },
+]);
+
 /* ============================================================================
  * カスタムSVGアセット群（絵文字ゼロ・高精細ベクター統一）
  * ============================================================================ */
@@ -238,6 +249,7 @@ export class MenuFlow {
     onLineupChanged = null,
     onReturnToMenu = null,
     onScreenChanged = null,
+    getMatchSnapshot = null,
   }) {
     this.characters = characters;
     this.stages = stages;
@@ -302,6 +314,14 @@ export class MenuFlow {
         shortsColor: '#0f172a',
         sockColor: '#f1f5f9',
         shoeColor: '#f8fafc',
+      },
+      unlockedTitleIds: ['cyber_rookie'],
+      equippedTitleId: 'cyber_rookie',
+      careerStats: {
+        rolling: 0,
+        scissors: 0,
+        block: 0,
+        ace: 0,
       },
       records: { wins: 0, losses: 0 },
     };
@@ -375,6 +395,20 @@ export class MenuFlow {
           ...(parsed.customUniform && typeof parsed.customUniform === 'object'
             ? parsed.customUniform
             : {}),
+        unlockedTitleIds: Array.isArray(parsed.unlockedTitleIds) && parsed.unlockedTitleIds.length
+          ? [...new Set(['cyber_rookie', ...parsed.unlockedTitleIds])]
+          : ['cyber_rookie'],
+        equippedTitleId:
+          typeof parsed.equippedTitleId === 'string' &&
+          TITLES.some((t) => t.id === parsed.equippedTitleId)
+            ? parsed.equippedTitleId
+            : 'cyber_rookie',
+        careerStats: {
+          rolling: Math.max(0, Number(parsed.careerStats?.rolling) || 0),
+          scissors: Math.max(0, Number(parsed.careerStats?.scissors) || 0),
+          block: Math.max(0, Number(parsed.careerStats?.block) || 0),
+          ace: Math.max(0, Number(parsed.careerStats?.ace) || 0),
+        },
         },
         records: {
           wins: Math.max(0, Number(parsed.records?.wins) || 0),
@@ -490,6 +524,10 @@ export class MenuFlow {
     return count ? Math.round(sum / count) : 65;
   }
 
+  getEquippedTitle() {
+    return TITLES.find((t) => t.id === this.saveData.equippedTitleId) || TITLES[0];
+  }
+
   getStageByIndex(index) {
     return this.stages[index] || this.stages[0] || null;
   }
@@ -548,6 +586,12 @@ export class MenuFlow {
     let straightBonus = 0;
     let newlyUnlockedStage = null;
     const newlyUnlockedChars = [];
+    const newlyUnlockedTitles = [];
+    const cs = this.saveData.careerStats;
+    cs.rolling += pStats.rolling || 0;
+    cs.scissors += pStats.scissors || 0;
+    cs.block += pStats.block || 0;
+    cs.ace += pStats.ace || 0;
 
     if (isWin) {
       this.saveData.records.wins += 1;
@@ -593,6 +637,26 @@ export class MenuFlow {
     }
 
     const totalExp = earnedBase + techBonus + firstClearBonus + straightBonus;
+    const totalConceded = (snapshot.setHistory || []).reduce(
+      (sum, s) => sum + (s.opponent || 0),
+      0
+    );
+    const titleChecks = [
+      { id: 'first_win', ok: this.saveData.records.wins >= 1 },
+      { id: 'rolling_master', ok: cs.rolling >= 15 },
+      { id: 'iron_wall', ok: cs.block >= 10 },
+      { id: 'ace_server', ok: cs.ace >= 10 },
+      { id: 'shutout_king', ok: isWin && totalConceded === 0 },
+      { id: 'world_champ', ok: isWin && stage.id === 'stage_6_thailand' },
+      { id: 'galaxy_hero', ok: isWin && stage.id === 'stage_7_alien' },
+    ];
+    for (const check of titleChecks) {
+      if (check.ok && !this.saveData.unlockedTitleIds.includes(check.id)) {
+        this.saveData.unlockedTitleIds.push(check.id);
+        const def = TITLES.find((t) => t.id === check.id);
+        if (def) newlyUnlockedTitles.push(def);
+      }
+    }
     this.saveData.exp += totalExp;
     this._persistSave();
 
@@ -618,6 +682,7 @@ export class MenuFlow {
       },
       newlyUnlockedStage,
       newlyUnlockedChars,
+      newlyUnlockedTitles,
       isAllCleared: isWin && stageIdx === this.stages.length - 1,
     };
 
@@ -671,16 +736,29 @@ export class MenuFlow {
     this.inMatchMenuBtn.className = 'is-hidden';
     this.inMatchMenuBtn.innerHTML = `<span class="st-burger"></span><span>MENU</span>`;
     this.inMatchMenuBtn.addEventListener('click', () => {
+      const snap = this.getMatchSnapshot ? this.getMatchSnapshot() : null;
+      const scoredPoints = snap?.stats?.player?.points || 0;
+      const retireExp = Math.min(100, scoredPoints * 5);
+
+      const desc =
+        retireExp > 0
+          ? `試合を中断してタイトルへ戻りますか？現在の得点（${scoredPoints}点）に応じて +${retireExp} EXP を獲得できます。`
+          : '試合を中断してタイトルへ戻りますか？（現在0点のため獲得EXPはありません）';
+
       this._showConfirmModal(
         'MATCH PAUSE',
-        '試合を中断してタイトルへ戻りますか？（試合途中でも参加ボーナス +40 EXP を獲得できます）',
-        'EXPを受け取って戻る',
+        desc,
+        retireExp > 0 ? `+${retireExp} EXPで戻る` : 'タイトルへ戻る',
         () => {
-          this.saveData.exp += 40;
-          this._persistSave();
+          if (retireExp > 0) {
+            this.saveData.exp += retireExp;
+            this._persistSave();
+          }
           if (this.onReturnToMenu) this.onReturnToMenu();
           this.showScreen('title');
-          this.showToast('PARTICIPATION BONUS +40 EXP', '#C6F91F');
+          if (retireExp > 0) {
+            this.showToast(`MATCH BONUS +${retireExp} EXP (${scoredPoints} PTS)`, '#C6F91F');
+          }
         }
       );
     });
@@ -844,6 +922,68 @@ export class MenuFlow {
         applyAndSync();
         renderModal();
       };
+
+      this.modalEl.querySelector('[data-action="close"]').onclick = () => {
+        this.modalEl.classList.add('is-hidden');
+      };
+    };
+
+    this.modalEl.classList.remove('is-hidden');
+    renderModal();
+  }
+
+  _showTitleModal() {
+    if (!Array.isArray(this.saveData.unlockedTitleIds)) {
+      this.saveData.unlockedTitleIds = ['cyber_rookie'];
+    }
+    if (!this.saveData.equippedTitleId) {
+      this.saveData.equippedTitleId = 'cyber_rookie';
+    }
+    const renderModal = () => {
+      const unlocked = this.saveData.unlockedTitleIds;
+      const equipped = this.saveData.equippedTitleId;
+
+      this.modalEl.innerHTML = `
+        <div class="st-modal-card st-controls-card">
+          <div class="st-modal-kicker" style="color:#E8B931">PLAYER TITLE // 二つ名設定</div>
+          <div class="st-modal-title">称号セレクト（${unlocked.length}/${TITLES.length}）</div>
+          <div class="st-ctrl-list">
+            ${TITLES.map((t) => {
+              const isUnlocked = unlocked.includes(t.id);
+              const isEquipped = equipped === t.id;
+              return `
+                <button
+                  type="button"
+                  class="st-roster-item ${isEquipped ? 'is-equipped' : ''} ${isUnlocked ? '' : 'is-locked'}"
+                  data-select-title="${t.id}"
+                  ${isUnlocked ? '' : 'disabled'}
+                >
+                  <span class="st-roster-main">
+                    <span class="st-roster-name" style="color:${isUnlocked ? t.color : 'inherit'}">
+                      【${t.name}】
+                      ${isEquipped ? '<span class="st-in-badge">EQUIPPED</span>' : ''}
+                    </span>
+                    <span class="st-roster-sub">${isUnlocked ? t.cond : `${svgLock(10)} ${t.cond}`}</span>
+                  </span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="st-modal-actions">
+            <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="close">OK</button>
+          </div>
+        </div>
+      `;
+
+      this.modalEl.querySelectorAll('[data-select-title]:not([disabled])').forEach((btn) => {
+        btn.onclick = () => {
+          this.saveData.equippedTitleId = btn.dataset.selectTitle;
+          this._persistSave();
+          const t = this.getEquippedTitle();
+          this.showToast(`称号変更: 【${t.name}】`, t.color);
+          renderModal();
+        };
+      });
 
       this.modalEl.querySelector('[data-action="close"]').onclick = () => {
         this.modalEl.classList.add('is-hidden');
@@ -1337,6 +1477,9 @@ export class MenuFlow {
               <strong>${this.saveData.exp.toLocaleString()}</strong>
               ${hasPending ? `<em class="st-exp-delta">→ ${remainingExp.toLocaleString()}</em>` : ''}
             </div>
+            <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="open-title">
+              TITLE
+            </button>
             <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="open-uniform">
               UNIFORM
             </button>
@@ -1432,6 +1575,10 @@ export class MenuFlow {
       };
     });
 
+    this.overlayEl.querySelector('[data-action="open-title"]').onclick = () => {
+      this._showTitleModal();
+    };
+
     this.overlayEl.querySelector('[data-action="open-uniform"]').onclick = () => {
       this._showUniformModal();
     };
@@ -1498,6 +1645,7 @@ export class MenuFlow {
         this.saveData.exp -= cost;
         this.pendingDeltas = this._emptyStatBlock();
         this._persistSave();
+        
 
         if (this.onLineupChanged) {
           this.onLineupChanged(this.getActiveLineupCharacters());
@@ -1527,6 +1675,8 @@ export class MenuFlow {
       expBreakdown,
       newlyUnlockedStage,
       newlyUnlockedChars = [],
+      newlyUnlockedTitles = [],
+
       isAllCleared,
     } = res;
     const ps = snapshot.stats?.player || {};
@@ -1552,6 +1702,16 @@ export class MenuFlow {
         <div class="st-unlock-row is-char">
           <span class="st-unlock-icon">${svgCheck(13)}</span>
           <span>${isSpecial ? 'SPECIAL UNLOCK' : 'NEW PLAYER JOINED'} // <strong>${ch.name} (${ch.nameJa} / ${ROLE_META[ch.role].label})</strong></span>
+        </div>
+      `);
+    }
+    // _renderResultScreen() の分割代入に newlyUnlockedTitles = [], を追加し、
+    // newlyUnlockedChars のループのすぐ下に以下を追加
+    for (const t of newlyUnlockedTitles) {
+      unlockCards.push(`
+        <div class="st-unlock-row is-champ">
+          <span class="st-unlock-icon">${svgCrown(13)}</span>
+          <span>TITLE UNLOCKED // <strong style="color:${t.color}">【${t.name}】</strong></span>
         </div>
       `);
     }
@@ -2016,6 +2176,7 @@ export class MenuFlow {
         flex-direction: column;
         gap: 5px;
       }
+      
       .st-regu-card-head {
         display: flex;
         justify-content: space-between;

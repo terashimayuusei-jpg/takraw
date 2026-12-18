@@ -1531,6 +1531,7 @@ async function initGameDataAndMenus() {
   menuFlow = new MenuFlow({
     characters: charsJson.characters || [],
     stages: stagesJson.stages || [],
+    getMatchSnapshot: () => matchEngine.getSnapshot(),
     onStartMatch: (payload) => startTourMatch(payload),
     onLineupChanged: (lineupCharacters) => applyPlayerLineupToCourt(lineupCharacters),
     onReturnToMenu: () => {

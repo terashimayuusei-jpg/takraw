@@ -193,15 +193,14 @@ export class CpuBrain {
         break;
 
       case 'BLOCK_COLLISION':
-        // 自陣ワンタッチ後は1タッチ消費済み（次が2ndトス）なので素早く反応
+        // 自陣ワンタッチ後は素早く反応、相手ブロックで跳ね返された側は一瞬反応が遅れる
         this._reactionTimer =
-          this.profile.reactionDelay * (ev.blockingTeam === this.teamSide ? 0.45 : 0.9);
+          this.profile.reactionDelay * (ev.blockingTeam === this.teamSide ? 0.45 : 1.35);
         this._evaluatedTrajRef = null;
         this._tossPlan = null;
         this._attackPlan = null;
         this._jumpInitiated = false;
         break;
-
       case 'ATTACK_LAUNCHED':
       case 'NET_HIT':
         this._reactionTimer = this.profile.reactionDelay * THREE.MathUtils.randFloat(0.8, 1.2);
@@ -327,10 +326,23 @@ export class CpuBrain {
 
   _decideServePlan(actorsSnapshot) {
     const enemyActors = actorsSnapshot?.[this.enemySide];
-    const openX = this._findBestOpenLaneX(enemyActors, 'deep');
     const skill = this.profile.serveAimSkill;
-    const noise = (1 - skill) * THREE.MathUtils.randFloat(-0.65, 0.65);
-    const aimX = THREE.MathUtils.clamp((openX / 2.45) * skill + noise, -0.92, 0.92);
+
+    // 左・中央・右の3コースから選択（前回と同じコースが連続しにくいようにする）
+    const lanes = [-0.82, 0.0, 0.82];
+    const candidates = lanes.filter((l) => l !== this._lastServeLane);
+    let baseLane = candidates[Math.floor(Math.random() * candidates.length)];
+
+    // 高難易度ほど、一定確率で空きスペース狙いを混ぜる
+    if (Math.random() < skill * 0.45) {
+      const openX = this._findBestOpenLaneX(enemyActors, 'deep');
+      baseLane = THREE.MathUtils.clamp(openX / 2.5, -0.88, 0.88);
+    }
+
+    this._lastServeLane = baseLane;
+    const jitter = THREE.MathUtils.randFloat(-0.22, 0.22) * (1.15 - skill * 0.6);
+    const aimX = THREE.MathUtils.clamp(baseLane + jitter, -0.92, 0.92);
+
     const [pMin, pMax] = this.profile.servePowerRange;
     const powerRatio = THREE.MathUtils.randFloat(pMin, pMax);
     return { aimX, powerRatio };
@@ -652,7 +664,21 @@ export class CpuBrain {
       traj.shotType === 'BLAST_THROUGH' ||
       traj.shotType === 'STUFF_BLOCK' ||
       traj.flightTime < 0.72;
-    const effectiveMissRate = this.profile.receiveMissRate * (isHardShot ? 1.65 : 0.7);
+    let effectiveMissRate;
+    if (traj.shotType === 'STUFF_BLOCK') {
+      // ブロック跳ね返り専用：前半(missRate高)は決まりやすく、後半(missRate低)は8割近く拾う
+      effectiveMissRate = THREE.MathUtils.clamp(
+        0.12 + this.profile.receiveMissRate * 2.6,
+        0.16,
+        0.76
+      );
+    } else {
+      const isHardShot =
+        traj.shotType === 'ROLLING' ||
+        traj.shotType === 'BLAST_THROUGH' ||
+        traj.flightTime < 0.72;
+      effectiveMissRate = this.profile.receiveMissRate * (isHardShot ? 1.65 : 0.7);
+    }
     this._receiveWillMiss = Math.random() < effectiveMissRate;
 
     if (this._receiveWillMiss) {
