@@ -903,8 +903,8 @@ export class MenuFlow {
           <div class="st-title-brand">
             <div class="st-emblem-box">${svgTakrawEmblem(30)}</div>
             <div>
-              <div class="st-kicker">ISTAF PRO SERIES // 3v3 REGU</div>
-              <h1 class="st-wordmark">SEPAK TAKRAW <span>3D</span></h1>
+              <div class="st-kicker">ISTAF // Internet Sepak takraw asociation</div>
+              <h1 class="st-wordmark">電脳！セパタクロー <span>3D</span></h1>
             </div>
           </div>
 
@@ -912,7 +912,7 @@ export class MenuFlow {
             <button type="button" class="st-nav-item st-nav-primary" data-action="go-tour">
               <span class="st-nav-index">01</span>
               <span class="st-nav-body">
-                <span class="st-nav-label">WORLD TOUR</span>
+                <span class="st-nav-label">ワールドツアー</span>
                 <span class="st-nav-sub">NEXT: ST.${nextStage ? nextStage.stageNumber : 1} ${nextStage ? nextStage.nameJa : ''}</span>
               </span>
               <span class="st-nav-right">
@@ -924,7 +924,7 @@ export class MenuFlow {
             <button type="button" class="st-nav-item" data-action="go-team">
               <span class="st-nav-index">02</span>
               <span class="st-nav-body">
-                <span class="st-nav-label">REGU &amp; TRAINING</span>
+                <span class="st-nav-label">編成 &amp; トレーニング</span>
                 <span class="st-nav-sub">選手入替・EXP能力強化</span>
               </span>
               <span class="st-nav-right">
@@ -937,7 +937,7 @@ export class MenuFlow {
               <span class="st-nav-index">03</span>
               <span class="st-nav-body">
                 <span class="st-nav-label">ONLINE MATCH</span>
-                <span class="st-nav-sub">STEP 12 リアルタイム通信対戦</span>
+                <span class="st-nav-sub">リアルタイム通信対戦</span>
               </span>
               <span class="st-nav-right">
                 <span class="st-nav-lock">${svgLock(14)}</span>
@@ -992,7 +992,7 @@ export class MenuFlow {
     this.overlayEl.querySelector('[data-action="go-tour"]').onclick = () => this.showScreen('tour');
     this.overlayEl.querySelector('[data-action="go-team"]').onclick = () => this.showScreen('team');
     this.overlayEl.querySelector('[data-action="go-online"]').onclick = () => {
-      this.showToast('ONLINE MATCH — STEP 12 で解放予定', '#E8B931');
+      this.showToast('To Be Continued...', '#E8B931');
     };
     this.overlayEl.querySelector('[data-action="show-controls"]').onclick = () => {
       this._showControlsModal();
