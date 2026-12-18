@@ -35,7 +35,7 @@ export const PHYSICS = Object.freeze({
   BALL_RADIUS: 0.085, // 視認性を考慮した籐球半径 (m)
   NET_HIT_THRESHOLD: NET.HEIGHT + 0.085,
   BLOCK_ZONE_Z: 1.3, // ブロック可能エリア（|Z| < 1.3m）
-  BLOCK_RANGE_X: 0.75, // ブロック判定のX許容差
+  BLOCK_RANGE_X: 0.5, // ブロック判定のX許容差
 });
 
 export const RENDER = Object.freeze({
@@ -51,8 +51,8 @@ export const RENDER = Object.freeze({
 });
 
 export const CAMERA = Object.freeze({
-  TPS_OFFSET_Y: 3.2,
-  TPS_OFFSET_Z: 5.2,
+  TPS_OFFSET_Y: 2.65, // 3.2 → 2.65
+  TPS_OFFSET_Z: 4.15, // 5.2 → 4.15
   HITSTOP_DURATION: 0.08,
 });
 
@@ -92,6 +92,7 @@ export const ANIM_STATES = Object.freeze({
   RUN: 'Run',
   RECEIVE: 'Receive',
   TOSS: 'Toss',
+  SERVE_THROW: 'serve_throw', // ← 追加
   JUMP: 'Jump',
   SCISSORS: 'Scissors',
   ROLLING: 'Rolling',

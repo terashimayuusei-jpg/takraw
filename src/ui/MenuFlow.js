@@ -27,7 +27,7 @@ const STAT_META = Object.freeze({
   FLX: { label: 'FLX', desc: '反射・QTE許容幅・精度', color: '#60A5FA' },
 });
 
-const STAGE_BASE_EXP = Object.freeze([180, 280, 380, 500, 640, 850]);
+const STAGE_BASE_EXP = Object.freeze([180, 280, 380, 500, 640, 850, 1200]);
 
 /* ============================================================================
  * カスタムSVGアセット群（絵文字ゼロ・高精細ベクター統一）
@@ -417,7 +417,7 @@ export class MenuFlow {
 
   getUpgradeCostForSinglePoint(currentStatValue) {
     if (currentStatValue >= MAX_STAT_VALUE) return Infinity;
-    return Math.round(30 + Math.max(0, currentStatValue - 50) * 2.6);
+    return Math.round(18 + Math.max(0, currentStatValue - 50) * 1.5);
   }
 
   getCharacterEffectiveStats(charId, extraDeltas = null) {
@@ -673,11 +673,14 @@ export class MenuFlow {
     this.inMatchMenuBtn.addEventListener('click', () => {
       this._showConfirmModal(
         'MATCH PAUSE',
-        '現在の試合を中断してタイトル画面へ戻りますか？進行中のスコアは破棄されます。',
-        'タイトルへ戻る',
+        '試合を中断してタイトルへ戻りますか？（試合途中でも参加ボーナス +40 EXP を獲得できます）',
+        'EXPを受け取って戻る',
         () => {
+          this.saveData.exp += 40;
+          this._persistSave();
           if (this.onReturnToMenu) this.onReturnToMenu();
           this.showScreen('title');
+          this.showToast('PARTICIPATION BONUS +40 EXP', '#C6F91F');
         }
       );
     });
@@ -901,10 +904,10 @@ export class MenuFlow {
       <div class="st-title-stage">
         <div class="st-title-rail st-enter">
           <div class="st-title-brand">
-            <div class="st-emblem-box">${svgTakrawEmblem(30)}</div>
+            <div class="st-emblem-box">${svgTakrawEmblem(28)}</div>
             <div>
-              <div class="st-kicker">ISTAF // Internet Sepak takraw asociation</div>
-              <h1 class="st-wordmark">電脳！セパタクロー <span>3D</span></h1>
+              <div class="st-kicker">CYBER REGU CIRCUIT</div>
+              <h1 class="st-wordmark">超電脳！<span>セパタクロー</span><small>ONLINE</small></h1>
             </div>
           </div>
 
@@ -1841,16 +1844,22 @@ export class MenuFlow {
       }
       .st-wordmark {
         margin: 0;
-        font-family: var(--st-font-display);
-        font-size: clamp(32px, 5.2vw, 52px);
-        font-weight: 800;
-        font-style: italic;
-        line-height: 0.92;
+        font-family: var(--st-font-body);
+        font-size: clamp(20px, 3.1vw, 30px);
+        font-weight: 900;
+        line-height: 1.08;
         letter-spacing: 0.02em;
         color: var(--st-ink);
       }
       .st-wordmark span { color: var(--st-volt); }
-
+      .st-wordmark small {
+        display: inline-block;
+        margin-left: 6px;
+        font-family: var(--st-font-display);
+        font-size: 0.72em;
+        color: var(--st-gold);
+        letter-spacing: 0.12em;
+      }
       .st-nav-stack {
         display: flex;
         flex-direction: column;
@@ -2175,6 +2184,7 @@ export class MenuFlow {
         grid-template-rows: repeat(2, 1fr);
         gap: 8px;
         min-height: 0;
+        grid-template-columns: repeat(4, 1fr);
       }
       .st-nation-card {
         position: relative;
