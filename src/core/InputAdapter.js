@@ -18,7 +18,7 @@ export class InputAdapter {
     this.target = targetElement;
 
     // 左スティック設定
-    this.maxRadius = 56;
+    this.maxRadius = this._calcStickRadius();
     this.deadzone = 0.1;
 
     // pointerId 分離管理
@@ -74,6 +74,29 @@ export class InputAdapter {
       this._clearSwipeVisuals();
       this.swipeState.active = false;
       this.rightPointerId = null;
+    }
+  }
+
+  _calcStickRadius() {
+    const shortSide = Math.min(window.innerWidth, window.innerHeight);
+    // スマホ(390px)で 56px、iPad(768px〜1024px)で 82〜92px にスケール
+    return Math.round(Math.max(56, Math.min(92, shortSide * 0.145)));
+  }
+
+  _applyStickSize() {
+    this.maxRadius = this._calcStickRadius();
+    const baseDiameter = this.maxRadius * 2;
+    const knobDiameter = Math.round(this.maxRadius * 0.82);
+
+    if (this.baseEl) {
+      this.baseEl.style.width = `${baseDiameter}px`;
+      this.baseEl.style.height = `${baseDiameter}px`;
+    }
+    if (this.knobEl) {
+      this.knobEl.style.width = `${knobDiameter}px`;
+      this.knobEl.style.height = `${knobDiameter}px`;
+      this.knobEl.style.marginLeft = `${-knobDiameter / 2}px`;
+      this.knobEl.style.marginTop = `${-knobDiameter / 2}px`;
     }
   }
 
@@ -133,7 +156,7 @@ export class InputAdapter {
     this.baseEl.appendChild(this.knobEl);
     this.uiLayer.appendChild(this.baseEl);
     document.body.appendChild(this.uiLayer);
-
+    this._applyStickSize();
     this._positionIdleHint();
   }
 
@@ -333,6 +356,7 @@ export class InputAdapter {
     this._onKeyUp = this._handleKeyUp.bind(this);
     this._onBlur = this._handleResetAll.bind(this);
     this._onResize = () => {
+      this._applyStickSize();
       if (this.leftPointerId === null) {
         this._positionIdleHint();
       }

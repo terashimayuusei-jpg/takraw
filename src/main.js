@@ -13,6 +13,7 @@ import { MenuFlow } from './ui/MenuFlow.js';
 import { SoundFX } from './audio/SoundFX.js';
 import { MATCH_STATES, MatchEngine } from './core/MatchEngine.js';
 import { SignatureVfx } from './render/SignatureVfx.js'; // ← 追加
+import { BgmManager } from './audio/BgmManager.js';
 // スマホ横持ち時の長押しメニュー・ピンチズームを抑止
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
@@ -83,7 +84,8 @@ const ballRenderer = new BallRenderer(sceneManager.scene, sceneManager.renderer)
 const signatureVfx = new SignatureVfx(sceneManager.scene, {
   isMuted: () => soundFX.isMuted(),
 }); // ← 追加
-
+const bgmManager = new BgmManager();
+bgmManager.play('menu');
 
 // 2. 自陣3人チーム（tekong, feeder, killer）を構築
 const playerTeam = new TeamController(sceneManager.scene, 'player');
@@ -139,11 +141,13 @@ const REACH = Object.freeze({
 
 // サーブレシーブ（ボール位置タップ）の肌感調整用定数
 const SERVE_TAP_CFG = Object.freeze({
-  HIT_RADIUS_PX: 76,         // ボール中心からこのpx以内ならタップ命中（スマホなら 70〜95 推奨）
-  PERFECT_RADIUS_PX: 36,     // このpx以内なら位置評価が PERFECT 寄りになる
-  IMMEDIATE_WINDOW: 0.34,    // 着弾まで残り何秒以内からタップ受付するか（秒）
-  MIN_BALL_Z: 0.15,          // ネットを越えて自陣に入ってから有効にする Z 座標
-  AUTO_CHASE_SPEED: 0.92,    // サーブ飛来中、切り替わったキャラが着弾点へ自動で寄る速度倍率（0にすると完全手動移動）
+  HIT_RADIUS_RATIO: 0.20,      // 画面短辺に対する命中半径の比率（スマホ390pxで約78px / iPad768pxで約154px）
+  PERFECT_RADIUS_RATIO: 0.095, // 画面短辺に対するPERFECT半径の比率
+  MIN_HIT_RADIUS_PX: 76,       // 小画面での最低保証px
+  MIN_PERFECT_RADIUS_PX: 36,   // 小画面でのPERFECT最低保証px
+  IMMEDIATE_WINDOW: 0.34,      // 着弾まで残り何秒以内からタップ受付するか（秒）
+  MIN_BALL_Z: 0.15,            // ネットを越えて自陣に入ってから有効にする Z 座標
+  AUTO_CHASE_SPEED: 0.92,      // サーブ飛来中、切り替わったキャラが着弾点へ自動で寄る速度倍率
 });
 
 const _projVec = new THREE.Vector3();
@@ -348,6 +352,7 @@ const ATTACK_VFX = Object.freeze({
 const localState = {
   appMode: 'menu', // 'menu' | 'match'
   activeStage: null,
+  endlessWins: 0,
   menuCameraAngle: 0,
   lastScoringAttackType: null,
 
@@ -367,6 +372,7 @@ const localState = {
   bounceActive: false,
   bouncePos: new THREE.Vector3(),
   bounceVel: new THREE.Vector3(),
+  
   
 };
 
@@ -438,9 +444,26 @@ function applyPlayerLineupToCourt(lineupCharacters) {
 /**
  * 選択ステージの相手ユニフォーム・3選手ステータス・AIプロファイルを適用
  */
-function applyStageToOpponent(stage) {
+/**
+ * 選択ステージの相手ユニフォーム・3選手ステータス・AIプロファイル・コート＆BGMを適用
+ */
+function applyStageToOpponent(stage, { playStageBgm = false } = {}) {
   if (!stage) return;
   localState.activeStage = stage;
+
+  const isEndless = Boolean(stage.isSurvival);
+  const wins = isEndless
+    ? (stage.survivalWins ?? stage.winStreak ?? stage.wins ?? localState.endlessWins)
+    : 0;
+
+  // setStage より先にエンドレス状態を渡すことで、観客数・立ち見プールが正しく構築される
+  courtBuilder.setEndlessProgress(wins, isEndless);
+  courtBuilder.setStage(stage.id);
+  bgmManager.setEndlessWins(isEndless ? wins : 0);
+
+  if (playStageBgm) {
+    bgmManager.play(stage.id);
+  }
 
   for (const role of ['tekong', 'feeder', 'killer']) {
     const opp = opponentTeam[role];
@@ -464,8 +487,17 @@ function applyStageToOpponent(stage) {
  */
 function startTourMatch({ stage, lineupCharacters }) {
   soundFX.unlock();
+
+  const isEndless = Boolean(stage?.isSurvival);
+  if (!isEndless) {
+    localState.endlessWins = 0;
+  }
+  const currentWins = isEndless
+    ? (stage.survivalWins ?? stage.winStreak ?? stage.wins ?? localState.endlessWins)
+    : 0;
+
   applyPlayerLineupToCourt(lineupCharacters);
-  applyStageToOpponent(stage);
+  applyStageToOpponent(stage, { playStageBgm: true });
 
   localState.appMode = 'match';
   localState.bounceActive = false;
@@ -476,8 +508,8 @@ function startTourMatch({ stage, lineupCharacters }) {
   localState.lastScoringAttackType = null;
   localState.attackRecoveryTimer = 0;
   localState.attackRecoveryRole = null;
-  localState.killerServeCrouchBroken = false;    // ← 追加
-  localState.oppKillerServeCrouchBroken = false; // ← 追加
+  localState.killerServeCrouchBroken = false;
+  localState.oppKillerServeCrouchBroken = false;
 
   hud.hideMatchResult();
   const rules = stage.isSurvival
@@ -490,10 +522,18 @@ function startTourMatch({ stage, lineupCharacters }) {
   );
   tpsCamera.snapTo(playerTeam.getActiveAthlete().position);
 
+  // エンドレスで連勝継続中なら入場時に歓声演出
+  if (isEndless && currentWins > 0) {
+    courtBuilder.triggerCrowdCheer(1.0 + Math.min(0.6, currentWins * 0.1));
+  }
+
+  const titleLabel = isEndless
+    ? `ENDLESS  ${currentWins} WIN${currentWins === 1 ? '' : 'S'}`
+    : `STAGE ${stage.stageNumber}`;
   hud.showCallout(
-    `STAGE ${stage.stageNumber}`,
+    titleLabel,
     `${stage.nameJa}  (${stage.styleTag})`,
-    '#38bdf8',
+    isEndless ? '#facc15' : '#38bdf8',
     1600
   );
 }
@@ -678,9 +718,20 @@ function handlePlayerServeReceiveTap(tapData = null) {
   // 1) 画面上のボール位置をタップできたか判定（PCキーボード操作で tapData が無い場合はスキップ）
   let posAccuracy = 1.0;
   if (tapData && Number.isFinite(tapData.clientX) && Number.isFinite(tapData.clientY)) {
+    const rect = sceneManager.renderer.domElement.getBoundingClientRect();
+    const shortSide = Math.min(rect.width, rect.height);
+    const baseHitRadiusPx = Math.max(
+      SERVE_TAP_CFG.MIN_HIT_RADIUS_PX,
+      shortSide * SERVE_TAP_CFG.HIT_RADIUS_RATIO
+    );
+    const perfectRadiusPx = Math.max(
+      SERVE_TAP_CFG.MIN_PERFECT_RADIUS_PX,
+      shortSide * SERVE_TAP_CFG.PERFECT_RADIUS_RATIO
+    );
+
     const ballScreen = projectWorldToScreen(sample.x, sample.y, sample.z);
     const tapDistPx = Math.hypot(tapData.clientX - ballScreen.x, tapData.clientY - ballScreen.y);
-    const allowedRadiusPx = SERVE_TAP_CFG.HIT_RADIUS_PX * (0.85 + 0.15 * flxScale);
+    const allowedRadiusPx = baseHitRadiusPx * (0.85 + 0.15 * flxScale);
 
     if (!ballScreen.inFront || tapDistPx > allowedRadiusPx) {
       receiver.triggerAction(ANIM_STATES.RECEIVE, 0.46 * ANIM_DURATION_SCALE, 0, 0);
@@ -691,7 +742,7 @@ function handlePlayerServeReceiveTap(tapData = null) {
 
     // ボール中心に近いほど高評価 (0.65 〜 1.0)
     posAccuracy =
-      tapDistPx <= SERVE_TAP_CFG.PERFECT_RADIUS_PX
+      tapDistPx <= perfectRadiusPx
         ? 1.0
         : THREE.MathUtils.clamp(1.0 - (tapDistPx / allowedRadiusPx) * 0.35, 0.65, 1.0);
   }
@@ -1481,6 +1532,7 @@ function handleMatchEvent(ev) {
           localState.lastScoringAttackType === 'blast_through';
         const cheerLevel = isBigPlay ? 1.1 : 0.8;
         soundFX.playCrowdCheer(cheerLevel, ev.winner === 'player');
+        courtBuilder.triggerCrowdCheer(isBigPlay ? 1.35 : 0.9); // ← 追加
       }
 
       const sideText = ev.winner === 'player' ? 'YOU POINT!' : 'CPU POINT';
@@ -1491,10 +1543,12 @@ function handleMatchEvent(ev) {
 
     case 'SET_ENDED': {
       signatureVfx.clearAllFlightEffects(); // ← 追加（各caseの先頭に1行）
+      bgmManager.duck(0.45, 1.8);
       hud.updateScoreboard(ev.snapshot);
       if (isLiveMatch) {
         soundFX.playWhistle('set_end');
         soundFX.playCrowdCheer(1.15, ev.winner === 'player');
+        courtBuilder.triggerCrowdCheer(1.4); // ← 追加
       }
       const winnerLabel = ev.winner === 'player' ? 'YOU WIN SET!' : 'CPU TAKES SET';
       hud.showCutIn(
@@ -1507,7 +1561,8 @@ function handleMatchEvent(ev) {
     }
 
     case 'MATCH_ENDED': {
-      signatureVfx.clearAllFlightEffects(); // ← 追加（各caseの先頭に1行）
+      signatureVfx.clearAllFlightEffects();
+      bgmManager.duck(0.3, 3.0);
       clearMiniOverlays();
       inputAdapter.setGestureMode('idle');
       hud.updateScoreboard(ev.snapshot);
@@ -1515,8 +1570,20 @@ function handleMatchEvent(ev) {
       hud.hideMatchResult();
       localState.appMode = 'menu';
 
+      // エンドレスモードの勝敗に応じて連勝数を更新
+      if (localState.activeStage?.isSurvival) {
+        if (ev.snapshot.matchWinner === 'player') {
+          localState.endlessWins += 1;
+        } else {
+          localState.endlessWins = 0;
+        }
+      } else {
+        localState.endlessWins = 0;
+      }
+
       soundFX.playWhistle('match_end');
       soundFX.playCrowdCheer(1.28, ev.snapshot.matchWinner === 'player');
+      courtBuilder.triggerCrowdCheer(1.6); // ← 追加
 
       if (menuFlow && localState.activeStage) {
         menuFlow.recordAndShowMatchResult({
@@ -1590,6 +1657,15 @@ function updateVisualBounce(dt) {
   );
 }
 
+function syncEndlessAtmosphere(isEndless, wins = 0) {
+  courtBuilder.setEndlessProgress(wins, isEndless);
+  bgmManager.setEndlessWins(isEndless ? wins : 0);
+
+  // 勝利して観客が増えた瞬間に大歓声を鳴らす
+  if (isEndless && wins > 0) {
+    courtBuilder.triggerCrowdCheer(1.0 + Math.min(0.6, wins * 0.1));
+  }
+}
 /* ==========================================================================
  * 自陣プレイヤーの接触判定・先行入力消化・HUD更新
  * ========================================================================== */
@@ -1794,6 +1870,8 @@ async function initGameDataAndMenus() {
     onLineupChanged: (lineupCharacters) => applyPlayerLineupToCourt(lineupCharacters),
     onReturnToMenu: () => {
       localState.appMode = 'menu';
+      localState.endlessWins = 0;
+      syncEndlessAtmosphere(false, 0);
       inputAdapter.setGestureMode('idle');
       hud.setMode('idle');
       hud.hideMatchResult();
@@ -1822,11 +1900,26 @@ initGameDataAndMenus().catch((err) => {
 
 const clock = new THREE.Clock();
 
+let _lastBgmMode = null;
+
 function animate() {
   requestAnimationFrame(animate);
 
   const rawDt = Math.min(clock.getDelta(), 0.05);
   const { simDt } = sceneManager.stepFrame(rawDt);
+  courtBuilder.update(rawDt);
+
+  if (localState.appMode !== _lastBgmMode) {
+    _lastBgmMode = localState.appMode;
+    if (localState.appMode === 'match' && localState.activeStage) {
+      const isEndless = Boolean(localState.activeStage.isSurvival);
+      bgmManager.setEndlessWins(isEndless ? localState.endlessWins : 0);
+      bgmManager.play(localState.activeStage.id);
+    } else if (localState.appMode !== 'match') {
+      bgmManager.setEndlessWins(0);
+      bgmManager.play('menu');
+    }
+  }
 
   if (localState.appMode !== 'match') {
     updateMenuBackground(rawDt);
@@ -2023,3 +2116,77 @@ function animate() {
 }
 
 animate();
+
+// ===== デバッグ用：全コート即切替バー（本番時は false に変更） =====
+const DEBUG_COURT_SWITCHER = false;
+
+if (DEBUG_COURT_SWITCHER) {
+  const debugStages = [
+    { id: 'stage_1_local', label: '1.地方' },
+    { id: 'stage_2_japan', label: '2.日本' },
+    { id: 'stage_3_indonesia', label: '3.インドネシア' },
+    { id: 'stage_4_korea', label: '4.韓国' },
+    { id: 'stage_5_malaysia', label: '5.マレーシア' },
+    { id: 'stage_6_thailand', label: '6.タイ' },
+    { id: 'stage_7_alien', label: '7.宇宙' },
+  ];
+
+  const bar = document.createElement('div');
+  Object.assign(bar.style, {
+    position: 'fixed',
+    right: '12px',
+    bottom: '12px',
+    zIndex: '99999',
+    display: 'flex',
+    flexWrap: 'wrap',
+    gap: '4px',
+    padding: '6px',
+    background: 'rgba(15, 23, 42, 0.85)',
+    border: '1px solid rgba(250, 204, 21, 0.5)',
+    borderRadius: '8px',
+    fontFamily: 'sans-serif',
+  });
+
+  for (const st of debugStages) {
+    const btn = document.createElement('button');
+    btn.textContent = st.label;
+    Object.assign(btn.style, {
+      padding: '4px 8px',
+      fontSize: '12px',
+      color: '#f8fafc',
+      background: '#1e293b',
+      border: '1px solid #475569',
+      borderRadius: '4px',
+      cursor: 'pointer',
+    });
+    btn.addEventListener('click', () => {
+      courtBuilder.setStage(st.id);
+    });
+    // 既存デバッグバーのボタン内：
+    btn.addEventListener('click', () => {
+      courtBuilder.setStage(st.id);
+      bgmManager.play(st.id);
+    });
+    bar.appendChild(btn);
+  }
+
+  // 観客の歓声テストボタン
+  const cheerBtn = document.createElement('button');
+  cheerBtn.textContent = '歓声テスト';
+  Object.assign(cheerBtn.style, {
+    padding: '4px 8px',
+    fontSize: '12px',
+    color: '#0f172a',
+    background: '#facc15',
+    border: 'none',
+    borderRadius: '4px',
+    cursor: 'pointer',
+    fontWeight: 'bold',
+  });
+  cheerBtn.addEventListener('click', () => {
+    courtBuilder.triggerCrowdCheer(1.4);
+  });
+  bar.appendChild(cheerBtn);
+
+  document.body.appendChild(bar);
+}

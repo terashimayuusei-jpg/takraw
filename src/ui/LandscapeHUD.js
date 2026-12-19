@@ -65,6 +65,11 @@ export class LandscapeHUD {
         -webkit-user-select: none;
         touch-action: none;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Sans", "Noto Sans JP", sans-serif;
+        --btn-size: clamp(78px, 14.5vmin, 124px);
+        --btn-jump-size: clamp(84px, 15.8vmin, 134px);
+        --btn-serve-size: clamp(96px, 17.5vmin, 148px);
+        --btn-serve-compact: clamp(72px, 13.5vmin, 114px);
+        --dock-gap: clamp(10px, 1.8vmin, 16px);
       }
 
       /* 左上ロール＆フェーズ表示 */
@@ -369,17 +374,17 @@ export class LandscapeHUD {
       /* ===== 右下アクションドック ===== */
       .hud-action-dock {
         position: absolute;
-        right: max(16px, env(safe-area-inset-right));
-        bottom: max(16px, env(safe-area-inset-bottom));
+        right: max(clamp(16px, 3vmin, 32px), env(safe-area-inset-right));
+        bottom: max(clamp(16px, 3vmin, 32px), env(safe-area-inset-bottom));
         display: flex;
         align-items: flex-end;
-        gap: 12px;
+        gap: var(--dock-gap);
       }
 
       .hud-cluster {
         display: none;
         align-items: flex-end;
-        gap: 10px;
+        gap: var(--dock-gap);
       }
 
       .hud-cluster.is-active {
@@ -388,10 +393,10 @@ export class LandscapeHUD {
 
       /* ボール高さインジケーター（2.5m ROLLING解禁ライン） */
       .hud-height-meter {
-        width: 42px;
-        height: 118px;
-        padding: 5px 4px;
-        border-radius: 12px;
+        width: clamp(42px, 7.6vmin, 62px);
+        height: clamp(118px, 21.5vmin, 182px);
+        padding: clamp(5px, 1vmin, 9px) clamp(4px, 0.8vmin, 7px);
+        border-radius: clamp(12px, 2vmin, 16px);
         background: rgba(11, 15, 23, 0.8);
         border: 1px solid rgba(148, 163, 184, 0.28);
         backdrop-filter: blur(6px);
@@ -400,12 +405,14 @@ export class LandscapeHUD {
         flex-direction: column;
         align-items: center;
         justify-content: space-between;
+        gap: 4px;
       }
 
       .hud-height-track {
         position: relative;
-        width: 11px;
-        height: 78px;
+        width: clamp(11px, 2vmin, 16px);
+        flex: 1;
+        min-height: 60px;
         border-radius: 999px;
         background: rgba(30, 41, 59, 0.9);
         overflow: hidden;
@@ -433,14 +440,14 @@ export class LandscapeHUD {
       }
 
       .hud-height-val {
-        font-size: 10px;
+        font-size: clamp(10px, 1.8vmin, 14px);
         font-weight: 800;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         color: #e2e8f0;
       }
 
       .hud-height-tag {
-        font-size: 8px;
+        font-size: clamp(8px, 1.45vmin, 12px);
         font-weight: 700;
         color: #fb7185;
       }
@@ -450,19 +457,19 @@ export class LandscapeHUD {
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 7px;
+        gap: clamp(7px, 1.3vmin, 12px);
       }
 
       .hud-air-status {
         width: 100%;
-        padding: 4px 10px;
+        padding: clamp(4px, 0.8vmin, 7px) clamp(10px, 1.8vmin, 16px);
         border-radius: 999px;
         background: rgba(11, 15, 23, 0.82);
         border: 1px solid rgba(148, 163, 184, 0.3);
         display: flex;
         align-items: center;
-        gap: 8px;
-        font-size: 10px;
+        gap: clamp(8px, 1.4vmin, 12px);
+        font-size: clamp(10px, 1.8vmin, 14px);
         font-weight: 800;
         color: #cbd5e1;
       }
@@ -476,7 +483,7 @@ export class LandscapeHUD {
       .hud-air-track {
         position: relative;
         flex: 1;
-        height: 6px;
+        height: clamp(6px, 1.1vmin, 10px);
         border-radius: 999px;
         background: rgba(30, 41, 59, 0.9);
         overflow: hidden;
@@ -504,14 +511,14 @@ export class LandscapeHUD {
         display: flex;
         flex-direction: row;
         align-items: flex-end;
-        gap: 10px;
+        gap: var(--dock-gap);
       }
 
       .hud-btn {
         pointer-events: auto;
         position: relative;
-        width: 78px;
-        height: 78px;
+        width: var(--btn-size);
+        height: var(--btn-size);
         border-radius: 50%;
         border: 2px solid rgba(148, 163, 184, 0.28);
         background: rgba(15, 23, 42, 0.72);
@@ -520,7 +527,7 @@ export class LandscapeHUD {
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 1px;
+        gap: clamp(1px, 0.3vmin, 3px);
         cursor: pointer;
         touch-action: none;
         backdrop-filter: blur(6px);
@@ -536,26 +543,26 @@ export class LandscapeHUD {
       }
 
       .hud-btn.btn-jump {
-        width: 84px;
-        height: 84px;
-        margin-bottom: 6px;
+        width: var(--btn-jump-size);
+        height: var(--btn-jump-size);
+        margin-bottom: clamp(6px, 1.1vmin, 12px);
       }
 
       .hud-btn-key {
-        font-size: 9px;
+        font-size: clamp(9px, 1.6vmin, 13px);
         font-weight: 700;
         opacity: 0.76;
       }
 
       .hud-btn-name {
-        font-size: 13px;
+        font-size: clamp(13px, 2.3vmin, 19px);
         font-weight: 900;
         letter-spacing: 0.02em;
         line-height: 1.1;
       }
 
       .hud-btn-sub {
-        font-size: 9px;
+        font-size: clamp(9px, 1.6vmin, 13px);
         font-weight: 700;
         opacity: 0.88;
       }
@@ -624,16 +631,16 @@ export class LandscapeHUD {
         display: flex;
         flex-direction: column;
         align-items: flex-end;
-        gap: 8px;
+        gap: clamp(8px, 1.5vmin, 14px);
       }
 
       .hud-serve-guide {
-        padding: 7px 13px;
+        padding: clamp(7px, 1.3vmin, 11px) clamp(13px, 2.2vmin, 20px);
         border-radius: 12px;
         background: rgba(11, 15, 23, 0.82);
         border: 1.5px solid rgba(250, 204, 21, 0.55);
         color: #fef08a;
-        font-size: 11px;
+        font-size: clamp(11px, 2vmin, 15px);
         font-weight: 800;
         text-align: right;
         line-height: 1.4;
@@ -643,8 +650,8 @@ export class LandscapeHUD {
 
       .hud-serve-btn {
         pointer-events: auto;
-        width: 96px;
-        height: 96px;
+        width: var(--btn-serve-size);
+        height: var(--btn-serve-size);
         border-radius: 50%;
         border: 2.5px solid #fde047;
         background: radial-gradient(circle at 35% 30%, rgba(250, 204, 21, 0.95), rgba(180, 83, 9, 0.92));
@@ -653,11 +660,15 @@ export class LandscapeHUD {
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 2px;
+        gap: clamp(2px, 0.4vmin, 4px);
         cursor: pointer;
         touch-action: none;
         box-shadow: 0 0 24px rgba(250, 204, 21, 0.68), inset 0 0 14px rgba(255, 255, 255, 0.3);
         transition: transform 90ms ease, opacity 130ms ease;
+      }
+
+      .hud-serve-btn .hud-btn-name {
+        font-size: clamp(12px, 2.1vmin, 18px);
       }
 
       .hud-serve-btn:active {
@@ -671,20 +682,20 @@ export class LandscapeHUD {
       }
 
       .hud-serve-btn.is-compact {
-        width: 72px;
-        height: 72px;
+        width: var(--btn-serve-compact);
+        height: var(--btn-serve-compact);
         opacity: 0.85;
       }
 
       /* 画面タップ式サーブレシーブプロンプト */
       .hud-receive-tap-hint {
         display: none;
-        padding: 12px 18px;
+        padding: clamp(12px, 2.2vmin, 18px) clamp(18px, 3.2vmin, 28px);
         border-radius: 14px;
         background: rgba(14, 165, 233, 0.22);
         border: 2px solid rgba(56, 189, 248, 0.88);
         color: #e0f2fe;
-        font-size: 13px;
+        font-size: clamp(13px, 2.4vmin, 19px);
         font-weight: 900;
         text-align: center;
         line-height: 1.4;
@@ -700,7 +711,7 @@ export class LandscapeHUD {
 
       .hud-receive-tap-hint span {
         display: block;
-        font-size: 10px;
+        font-size: clamp(10px, 1.8vmin, 14px);
         font-weight: 700;
         color: #bae6fd;
         margin-top: 2px;
@@ -709,12 +720,12 @@ export class LandscapeHUD {
       /* トスモード時プロンプト */
       .hud-toss-hint {
         display: none;
-        padding: 11px 16px;
+        padding: clamp(11px, 2vmin, 16px) clamp(16px, 2.8vmin, 24px);
         border-radius: 14px;
         background: rgba(245, 158, 11, 0.2);
         border: 1.5px solid rgba(251, 191, 36, 0.78);
         color: #fef3c7;
-        font-size: 12px;
+        font-size: clamp(12px, 2.2vmin, 17px);
         font-weight: 800;
         text-align: center;
         line-height: 1.45;
@@ -729,7 +740,7 @@ export class LandscapeHUD {
 
       .hud-toss-hint span {
         display: block;
-        font-size: 10px;
+        font-size: clamp(10px, 1.8vmin, 14px);
         font-weight: 600;
         color: #fde68a;
         margin-top: 2px;
@@ -1029,7 +1040,6 @@ export class LandscapeHUD {
     this.btnServe.className = 'hud-serve-btn';
     this.btnServeKey = this._makeEl('span', 'hud-btn-key', '[SPACE / J]');
     this.btnServeLabel = this._makeEl('span', 'hud-btn-name', 'SERVE TOSS');
-    this.btnServeLabel.style.fontSize = '12px';
     this.btnServeSub = this._makeEl('span', 'hud-btn-sub', 'トス要求');
     this.btnServe.append(this.btnServeKey, this.btnServeLabel, this.btnServeSub);
     this.btnServe.addEventListener(
