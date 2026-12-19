@@ -45,6 +45,8 @@ function normalizeAppearance(raw = {}) {
     sockColor: parseColorValue(raw.sockColor, 0xf1f5f9),
     shoeColor: parseColorValue(raw.shoeColor, 0xf8fafc),
     shoeAccentColor: parseColorValue(raw.shoeAccentColor, 0xef4444),
+    sunglasses: Boolean(raw.sunglasses), // ← 追加
+    footJet: Boolean(raw.footJet),       // ← 追加
   };
 }
 
@@ -96,8 +98,12 @@ export class Athlete {
     if (data.stats) {
       this.setStats(data.stats);
     }
-    if (data.appearance) {
-      this.setAppearance(data.appearance);
+    if (data.appearance || data.signatureEffect) {
+      this.setAppearance({
+        ...(data.appearance || {}),
+        sunglasses: Boolean(data.signatureEffect?.sunglasses),
+        footJet: Boolean(data.signatureEffect?.footJet),
+      });
     }
   }
 
@@ -307,7 +313,7 @@ export class Athlete {
 
       this._updateLocomotionAnimAndYaw(dt, lookTarget, Math.max(maxSpeed, 3.5));
     }
-
+    this.model?.updateEffects?.(dt);
     this._syncTransform();
   }
 

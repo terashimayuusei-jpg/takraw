@@ -20,6 +20,8 @@ export class AthleteModelAdapter {
       sockColor: 0xf1f5f9,
       shoeColor: 0xf8fafc,
       shoeAccentColor: 0xef4444,
+      sunglasses: false, // ← 追加
+      footJet: false,    // ← 追加
       ...options,
     };
 
@@ -41,6 +43,9 @@ export class AthleteModelAdapter {
     this._proxyRoot.name = 'ProceduralAthleteProxy';
     this.root.add(this._proxyRoot);
 
+    this._jetRigs = []; // ← 追加
+    this._jetTime = 0;  // ← 追加
+
     this._buildProxyRig();
     this._applyPoseImmediate(this._computePose(ANIM_STATES.IDLE, 0));
   }
@@ -48,6 +53,67 @@ export class AthleteModelAdapter {
   getJumpElevation() {
     if (!this.bones.hips) return 0;
     return Math.max(0, this.bones.hips.position.y - this.baseHipHeight);
+  }
+
+  updateEffects(dt) {
+    if (!this._jetRigs || this._jetRigs.length === 0 || dt <= 0) return;
+
+    this._jetTime += dt;
+    const isBoost =
+      this.currentState === ANIM_STATES.SCISSORS ||
+      this.currentState === ANIM_STATES.ROLLING ||
+      (ANIM_STATES.JUMP != null && this.currentState === ANIM_STATES.JUMP) ||
+      this.currentState === ANIM_STATES.BLOCK ||
+      this.getJumpElevation() > 0.08;
+    const isRun = this.currentState === ANIM_STATES.RUN;
+
+    const baseLen = isBoost ? 1.85 : isRun ? 1.32 : 0.96;
+    const baseWidth = isBoost ? 1.38 : isRun ? 1.14 : 1.0;
+    const baseOpacity = isBoost ? 0.98 : isRun ? 0.9 : 0.78;
+
+    for (let i = 0; i < this._jetRigs.length; i++) {
+      const rig = this._jetRigs[i];
+      const wave = Math.sin(this._jetTime * 52 + i * 1.9) * 0.16;
+      const jitter = (Math.random() - 0.5) * 0.16;
+      const lenScale = Math.max(0.55, baseLen + wave + jitter);
+      const widthScale = baseWidth + wave * 0.32;
+
+      // メイン極太3重炎
+      rig.flamePivot.scale.set(widthScale, lenScale, widthScale);
+      rig.wideMat.opacity = THREE.MathUtils.clamp(baseOpacity * 0.56 + wave * 0.25, 0.25, 0.82);
+      rig.outerMat.opacity = THREE.MathUtils.clamp(baseOpacity * 0.92 + wave * 0.25, 0.45, 1);
+      rig.innerMat.opacity = THREE.MathUtils.clamp(baseOpacity + 0.08 + jitter * 0.2, 0.65, 1);
+
+      // かかと後部のツイン・サイドバーニア炎（走行中・空中で鋭く噴射）
+      const sideLen = (isBoost ? 1.65 : isRun ? 1.28 : 0.72) + wave * 0.9 + jitter * 0.6;
+      const sideW = isBoost ? 1.24 : isRun ? 1.08 : 0.88;
+      for (let s = 0; s < rig.sideFlames.length; s++) {
+        rig.sideFlames[s].scale.set(sideW, Math.max(0.35, sideLen), sideW);
+      }
+
+      // ショックダイヤモンドの脈動
+      for (let d = 0; d < rig.diamonds.length; d++) {
+        const ds = (isBoost ? 1.15 : 0.92) + Math.sin(this._jetTime * 64 - d * 1.3 + i) * 0.25;
+        rig.diamonds[d].scale.set(ds, ds * 1.45, ds);
+      }
+
+      // 地面2重ハローの脈動
+      const washPulse = (isBoost ? 1.42 : isRun ? 1.18 : 1.0) + wave * 0.42;
+      rig.washDisc.scale.set(washPulse, washPulse * 1.55, 1);
+      rig.washMat.opacity = THREE.MathUtils.clamp((isBoost ? 0.78 : 0.62) + wave * 0.35, 0.32, 0.95);
+      rig.washInnerDisc.scale.set(washPulse * 0.9, washPulse * 1.35, 1);
+
+      // 3連衝撃リングの下方フロー
+      for (let r = 0; r < rig.rings.length; r++) {
+        const phase =
+          (this._jetTime * (isBoost ? 4.8 : 3.2) + r / rig.rings.length + i * 0.25) % 1;
+        const ring = rig.rings[r];
+        ring.mesh.position.y = -0.095 - phase * (isBoost ? 0.62 : 0.38);
+        const rs = 0.85 + phase * (isBoost ? 1.65 : 1.15);
+        ring.mesh.scale.set(rs, rs, 1);
+        ring.mat.opacity = (1 - phase) * (isBoost ? 0.9 : 0.65);
+      }
+    }
   }
 
   attachGLB(gltf) {
@@ -299,6 +365,9 @@ export class AthleteModelAdapter {
         [0.95, 1.0, 0.9]
       )
     );
+    if (o.sunglasses) {
+      head.add(this._buildSunglasses());
+    }
 
     const nose = makeMesh(new THREE.ConeGeometry(0.014, 0.034, 8), mats.skin, [0, 0.085, 0.098]);
     nose.rotation.x = Math.PI * 0.35;
@@ -425,6 +494,11 @@ export class AthleteModelAdapter {
       ankle.add(
         makeMesh(new THREE.BoxGeometry(0.098, 0.018, 0.265), mats.sole, [0, -0.076, 0.062])
       );
+      if (o.footJet) {
+        const jetRig = this._buildFootJet();
+        ankle.add(jetRig.group);
+        this._jetRigs.push(jetRig);
+      }
 
       return { hip, knee, ankle };
     };
@@ -448,6 +522,311 @@ export class AthleteModelAdapter {
       hipR: legR.hip,
       kneeR: legR.knee,
       ankleR: legR.ankle,
+    };
+  }
+
+  _buildSunglasses() {
+    const group = new THREE.Group();
+    group.name = 'SignatureSunglasses';
+
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0x090d16,
+      roughness: 0.18,
+      metalness: 0.78,
+    });
+    const rimAccentMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.25,
+      roughness: 0.15,
+      metalness: 0.9,
+    });
+    const lensMat = new THREE.MeshStandardMaterial({
+      color: 0x020617,
+      roughness: 0.05,
+      metalness: 0.95,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.42,
+    });
+    const glintMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.85,
+    });
+
+    // 中央ブリッジ
+    const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.014, 0.018), frameMat);
+    bridge.position.set(0, 0.122, 0.114);
+    group.add(bridge);
+
+    // 顔幅より少しはみ出す存在感のあるブローバー＋シルバー縁取り
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(0.194, 0.016, 0.02), frameMat);
+    brow.position.set(0, 0.145, 0.112);
+    group.add(brow);
+
+    const browTrim = new THREE.Mesh(new THREE.BoxGeometry(0.198, 0.006, 0.022), rimAccentMat);
+    browTrim.position.set(0, 0.153, 0.113);
+    group.add(browTrim);
+
+    for (const sideSign of [1, -1]) {
+      const eyeGroup = new THREE.Group();
+      eyeGroup.position.set(sideSign * 0.052, 0.116, 0.106);
+      eyeGroup.rotation.y = sideSign * 0.26;
+
+      // 大型フレーム＆レンズ（旧サイズ比 約1.8倍）
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.06, 0.016), frameMat);
+      eyeGroup.add(frame);
+
+      const lens = new THREE.Mesh(new THREE.BoxGeometry(0.076, 0.048, 0.012), lensMat);
+      lens.position.z = 0.005;
+      eyeGroup.add(lens);
+
+      // 遠目でも光って見える斜め2本ハイライト
+      const glintMain = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.042, 0.003), glintMat);
+      glintMain.position.set(-0.016, 0.002, 0.012);
+      glintMain.rotation.z = -0.38;
+      eyeGroup.add(glintMain);
+
+      const glintSub = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.036, 0.003), glintMat);
+      glintSub.position.set(0.002, -0.002, 0.012);
+      glintSub.rotation.z = -0.38;
+      eyeGroup.add(glintSub);
+
+      group.add(eyeGroup);
+
+      // 後ろ・横からもくっきり見える太めのテンプル（ツル）＋シルバーライン
+      const temple = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.018, 0.132), frameMat);
+      temple.position.set(sideSign * 0.095, 0.122, 0.042);
+      temple.rotation.y = -sideSign * 0.14;
+      group.add(temple);
+
+      const templeStripe = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.006, 0.095), rimAccentMat);
+      templeStripe.position.set(sideSign * 0.096, 0.123, 0.052);
+      templeStripe.rotation.y = -sideSign * 0.14;
+      group.add(templeStripe);
+    }
+
+    return group;
+  }
+
+  _buildFootJet() {
+    const group = new THREE.Group();
+    group.name = 'SignatureFootJet';
+
+    const armorMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      metalness: 0.85,
+      roughness: 0.25,
+    });
+    const goldTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      emissive: 0x854d0e,
+      emissiveIntensity: 0.42,
+      metalness: 0.9,
+      roughness: 0.2,
+    });
+    const ventGlowMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+    // ----------------------------------------------------------------------
+    // 1. アンクル装着ジェットパック外装（後ろ姿から常に見える黒×金ブースター）
+    // ----------------------------------------------------------------------
+    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.114, 0.056, 0.078), armorMat);
+    collar.position.set(0, -0.022, -0.048);
+    group.add(collar);
+
+    const goldStripe = new THREE.Mesh(new THREE.BoxGeometry(0.118, 0.014, 0.082), goldTrimMat);
+    goldStripe.position.set(0, -0.012, -0.048);
+    group.add(goldStripe);
+
+    // 左右ツインの斜め後方サブバーニア（ラン・ジャンプ時に後ろ斜め下へ噴射）
+    const sideFlames = [];
+    const sideOuterMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sideInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xfef9c3,
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    for (const side of [-1, 1]) {
+      const pod = new THREE.Group();
+      pod.position.set(side * 0.056, -0.028, -0.072);
+      pod.rotation.x = 0.58; // 斜め後方下向き
+      pod.rotation.z = side * 0.14;
+
+      const thrusterBody = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.032, 0.078, 10),
+        armorMat
+      );
+      pod.add(thrusterBody);
+
+      const thrusterRing = new THREE.Mesh(
+        new THREE.TorusGeometry(0.03, 0.005, 6, 12),
+        goldTrimMat
+      );
+      thrusterRing.rotation.x = Math.PI / 2;
+      thrusterRing.position.y = -0.035;
+      pod.add(thrusterRing);
+
+      // サイドバーニア噴射炎ピボット
+      const sFlamePivot = new THREE.Group();
+      sFlamePivot.position.y = -0.038;
+
+      const sOuter = new THREE.Mesh(new THREE.ConeGeometry(0.042, 0.28, 10), sideOuterMat);
+      sOuter.rotation.x = Math.PI;
+      sOuter.position.y = -0.14;
+      sFlamePivot.add(sOuter);
+
+      const sInner = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.17, 8), sideInnerMat);
+      sInner.rotation.x = Math.PI;
+      sInner.position.y = -0.085;
+      sFlamePivot.add(sInner);
+
+      pod.add(sFlamePivot);
+      group.add(pod);
+      sideFlames.push(sFlamePivot);
+    }
+
+    // ----------------------------------------------------------------------
+    // 2. 靴底の大型メインバーニア（極太3重炎＋ショックダイヤモンド＋3連リング）
+    // ----------------------------------------------------------------------
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.062, 0.026, 14), armorMat);
+    nozzle.position.set(0, -0.084, 0.046);
+    group.add(nozzle);
+
+    const nozzleTrim = new THREE.Mesh(new THREE.TorusGeometry(0.06, 0.007, 6, 16), goldTrimMat);
+    nozzleTrim.rotation.x = Math.PI / 2;
+    nozzleTrim.position.set(0, -0.094, 0.046);
+    group.add(nozzleTrim);
+
+    const coreDisc = new THREE.Mesh(new THREE.CircleGeometry(0.046, 14), ventGlowMat);
+    coreDisc.rotation.x = Math.PI / 2;
+    coreDisc.position.set(0, -0.097, 0.046);
+    group.add(coreDisc);
+
+    // 地上でも強烈に映える2重発光ハロー（外オレンジ＋内ゴールド白）
+    const washMat = new THREE.MeshBasicMaterial({
+      color: 0xea580c,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const washDisc = new THREE.Mesh(new THREE.CircleGeometry(0.24, 20), washMat);
+    washDisc.rotation.x = -Math.PI / 2;
+    washDisc.position.set(0, -0.074, 0.052);
+    washDisc.scale.set(1.0, 1.55, 1);
+    group.add(washDisc);
+
+    const washInnerMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.68,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const washInnerDisc = new THREE.Mesh(new THREE.CircleGeometry(0.13, 18), washInnerMat);
+    washInnerDisc.rotation.x = -Math.PI / 2;
+    washInnerDisc.position.set(0, -0.071, 0.052);
+    group.add(washInnerDisc);
+
+    // 極太3重噴射炎ピボット（靴底 y = -0.09 を起点に伸縮）
+    const flamePivot = new THREE.Group();
+    flamePivot.position.set(0, -0.09, 0.046);
+
+    const wideMat = new THREE.MeshBasicMaterial({
+      color: 0xdc2626,
+      transparent: true,
+      opacity: 0.54,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const wideFlame = new THREE.Mesh(new THREE.ConeGeometry(0.125, 0.56, 12), wideMat);
+    wideFlame.rotation.x = Math.PI;
+    wideFlame.position.y = -0.28;
+    flamePivot.add(wideFlame);
+
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerFlame = new THREE.Mesh(new THREE.ConeGeometry(0.092, 0.44, 12), outerMat);
+    outerFlame.rotation.x = Math.PI;
+    outerFlame.position.y = -0.22;
+    flamePivot.add(outerFlame);
+
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xfef9c3,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const innerFlame = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.28, 10), innerMat);
+    innerFlame.rotation.x = Math.PI;
+    innerFlame.position.y = -0.14;
+    flamePivot.add(innerFlame);
+
+    // 噴射軸のショックダイヤモンド2個
+    const diamonds = [];
+    const diamondMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    for (let d = 0; d < 2; d++) {
+      const dm = new THREE.Mesh(new THREE.OctahedronGeometry(0.036 - d * 0.008, 0), diamondMat);
+      dm.position.y = -0.11 - d * 0.13;
+      flamePivot.add(dm);
+      diamonds.push(dm);
+    }
+
+    group.add(flamePivot);
+
+    // 下方へ流れる太めの衝撃リング3枚
+    const rings = [];
+    for (let i = 0; i < 3; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? 0xfde047 : 0xf97316,
+        transparent: true,
+        opacity: 0.72,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(new THREE.RingGeometry(0.048, 0.078, 18), mat);
+      mesh.rotation.x = Math.PI / 2;
+      mesh.position.set(0, -0.096, 0.046);
+      group.add(mesh);
+      rings.push({ mesh, mat });
+    }
+
+    return {
+      group,
+      flamePivot,
+      sideFlames,
+      diamonds,
+      washDisc,
+      washMat,
+      washInnerDisc,
+      wideMat,
+      outerMat,
+      innerMat,
+      rings,
     };
   }
 

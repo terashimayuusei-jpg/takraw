@@ -225,6 +225,18 @@ export class TeamController {
     for (const athlete of this.athleteList) {
       if (athlete === active) continue;
 
+      // 速球サーブ飛来中は、レシーブが上がるまで非操作キャラを移動・押し出しともに停止してその場待機
+      if (context.holdNonActive) {
+        athlete.updateTowardsTarget(
+          athlete.position.x,
+          athlete.position.z,
+          dt,
+          0.2,
+          lookPoint
+        );
+        continue;
+      }
+
       const aiGoal = this._computeFormationTarget(athlete, context);
       this._applyTeammateSeparation(athlete, aiGoal);
 

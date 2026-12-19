@@ -154,7 +154,8 @@
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
         "shoeAccentColor": "#ef4444"
-      }
+      },
+      "signatureEffect": { "goldImpact": true }
     },
     {
       "id": "bagas",
@@ -176,7 +177,8 @@
         "sockColor": "#ffffff",
         "shoeColor": "#ffffff",
         "shoeAccentColor": "#dc2626"
-      }
+      },
+      "signatureEffect": { "sunglasses": true }
     },
     {
       "id": "yon su",
@@ -198,7 +200,8 @@
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
         "shoeAccentColor": "#2563eb"
-      }
+      },
+      "signatureEffect": { "girlCheer": true }
     },
     {
       "id": "azlan",
@@ -221,7 +224,8 @@
         "sockColor": "#facc15",
         "shoeColor": "#18181b",
         "shoeAccentColor": "#facc15"
-      }
+      },
+      "signatureEffect": { "dragonTrail": true, "dragonColor": "#facc15", "dragonAccent": "#f97316" }
     },
     {
       "id": "pornchai",
@@ -243,7 +247,8 @@
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
         "shoeAccentColor": "#facc15"
-      }
+      },
+      "signatureEffect": { "footJet": true, "sparkImpact": true, "ballRocket": true }
     },
     {
       "id": "yuta",
@@ -266,7 +271,8 @@
         "sockColor": "#f1f5f9",
         "shoeColor": "#f8fafc",
         "shoeAccentColor": "#14b8a6"
-      }
+      },
+      "signatureEffect": { "tossBallGold": true }
     },
     {
       "id": "daiki",
@@ -289,7 +295,8 @@
         "sockColor": "#f1f5f9",
         "shoeColor": "#f8fafc",
         "shoeAccentColor": "#14b8a6"
-      }
+      },
+      "signatureEffect": { "goldImpact": true }
     },
     {
       "id": "kai",
@@ -312,7 +319,8 @@
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
         "shoeAccentColor": "#ef4444"
-      }
+      },
+      "signatureEffect": { "sunglasses": true }
     },
     {
       "id": "dimas",
@@ -335,7 +343,8 @@
         "sockColor": "#ffffff",
         "shoeColor": "#ffffff",
         "shoeAccentColor": "#dc2626"
-      }
+      },
+      "signatureEffect": { "tossBallFreeze": true }
     },
     {
       "id": "jihoon",
@@ -358,7 +367,8 @@
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
         "shoeAccentColor": "#2563eb"
-      }
+      },
+      "signatureEffect": { "sunglasses": true }
     },
     {
       "id": "syahir",
@@ -381,7 +391,8 @@
         "sockColor": "#facc15",
         "shoeColor": "#18181b",
         "shoeAccentColor": "#facc15"
-      }
+      },
+      "signatureEffect": { "dragonTrail": true, "dragonColor": "#facc15", "dragonAccent": "#ef4444" }
     },
     {
       "id": "pattawee",
@@ -404,7 +415,8 @@
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
         "shoeAccentColor": "#facc15"
-      }
+      },
+      "signatureEffect": { "flowerOnAction": true }
     }
   ]
 }

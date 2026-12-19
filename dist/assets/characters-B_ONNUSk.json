@@ -335,7 +335,8 @@
         "sockColor": "#ffffff",
         "shoeColor": "#ffffff",
         "shoeAccentColor": "#dc2626"
-      }
+      },
+      "signatureEffect": { "tossBallFreeze": true }
     },
     {
       "id": "jihoon",

@@ -12,7 +12,7 @@ import { LandscapeHUD } from './ui/LandscapeHUD.js';
 import { MenuFlow } from './ui/MenuFlow.js';
 import { SoundFX } from './audio/SoundFX.js';
 import { MATCH_STATES, MatchEngine } from './core/MatchEngine.js';
-
+import { SignatureVfx } from './render/SignatureVfx.js'; // ← 追加
 // スマホ横持ち時の長押しメニュー・ピンチズームを抑止
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
@@ -80,6 +80,10 @@ inputAdapter.setGestureMode('idle');
 
 const tpsCamera = new TpsCamera(sceneManager.camera);
 const ballRenderer = new BallRenderer(sceneManager.scene, sceneManager.renderer);
+const signatureVfx = new SignatureVfx(sceneManager.scene, {
+  isMuted: () => soundFX.isMuted(),
+}); // ← 追加
+
 
 // 2. 自陣3人チーム（tekong, feeder, killer）を構築
 const playerTeam = new TeamController(sceneManager.scene, 'player');
@@ -191,7 +195,7 @@ const localState = {
   queuedAttackReceive: null, // { timer, role, timingQuality, timingGrade }
   queuedServeReceive: null, // { timer, role, timingQuality, timingGrade }
   lastAimInput: { x: 0, z: 0, holdTimer: 0 }, // ※項目4のアタック打ち分け用
-
+  playerEffects: { tekong: null, feeder: null, killer: null }, // ← 追加
   // 得点着弾後の視覚バウンド演出
   bounceActive: false,
   bouncePos: new THREE.Vector3(),
@@ -244,12 +248,14 @@ function applyPlayerLineupToCourt(lineupCharacters) {
   for (const role of ['tekong', 'feeder', 'killer']) {
     const data = lineupCharacters[role];
     const athlete = playerTeam.getAthlete(role);
+    localState.playerEffects[role] = data?.signatureEffect || null; // ← 追加
     if (data && athlete) {
       athlete.applyCharacterData({
         id: data.id,
         name: data.name,
         stats: data.stats,
         appearance: data.appearance,
+        signatureEffect: data.signatureEffect || null, // ← 追加
       });
     }
   }
@@ -754,7 +760,9 @@ function handleMatchEvent(ev) {
   const isLiveMatch = localState.appMode === 'match';
 
   switch (ev.type) {
-    case 'MATCH_STARTED': {
+    case 'MATCH_STARTED': 
+    signatureVfx.clearAllFlightEffects();
+    {
       hud.hideMatchResult();
       hud.updateScoreboard(ev.snapshot);
       if (isLiveMatch) {
@@ -763,7 +771,9 @@ function handleMatchEvent(ev) {
       break;
     }
 
-    case 'SERVE_WAIT_ENTERED': {
+    case 'SERVE_WAIT_ENTERED': 
+    signatureVfx.clearAllFlightEffects();
+    {
       localState.bounceActive = false;
       localState.pendingPlayerToss = null;
       localState.manualReceiveBoost = 0;
@@ -840,12 +850,21 @@ function handleMatchEvent(ev) {
     }
 
     case 'SERVE_KICKED': {
+      signatureVfx.clearAllFlightEffects(); // ← 追加
       localState.lastScoringAttackType = 'serve';
       localState.queuedServeReceive = null;
-
       if (isLiveMatch) {
         soundFX.playBallHit('serve', 1.0);
       }
+
+      // ▼ キャラ固有サーブ演出（DAIKI金インパクト / SYAHIRドラゴン / 将来のサーブ系）
+      const srvFx = ev.team === 'player' ? localState.playerEffects.tekong : null;
+      if (srvFx?.goldImpact) signatureVfx.spawnGoldImpact(ev.origin);
+      if (srvFx?.sparkImpact) signatureVfx.spawnSparkImpact(ev.origin);
+      if (srvFx?.dragonTrail) {
+        signatureVfx.startDragon(srvFx.dragonColor, srvFx.dragonAccent);
+      }
+      if (srvFx?.ballRocket) signatureVfx.startRocket();
 
       const dir = new THREE.Vector3(
         ev.trajectory.velocity.vx,
@@ -854,8 +873,8 @@ function handleMatchEvent(ev) {
       ).normalize();
       sceneManager.spawnImpactEffect(ev.origin, {
         intensity: ev.timingGrade === 'PERFECT' ? 1.25 : 0.98,
-        color: 0xfde047,
-        secondaryColor: 0xf97316,
+        color: srvFx?.goldImpact ? 0xfacc15 : 0xfde047,
+        secondaryColor: srvFx?.goldImpact ? 0xfef08a : 0xf97316,
         direction: dir,
       });
       sceneManager.triggerCameraShake(ev.timingGrade === 'PERFECT' ? 0.13 : 0.09, 0.15);
@@ -882,12 +901,16 @@ function handleMatchEvent(ev) {
     }
 
     case 'BALL_RECEIVED': {
+      signatureVfx.clearAllFlightEffects(); // ← 追加（ドラゴン/ロケット終了
       localState.lastScoringAttackType = null;
       localState.queuedServeReceive = null;
       const receiver =
         ev.team === 'player' ? playerTeam.getAthlete(ev.role) : opponentTeam[ev.role];
       if (receiver) {
         receiver.triggerAction(ANIM_STATES.RECEIVE, 0.54 * ANIM_DURATION_SCALE, 0, 0);
+      }
+      if (ev.team === 'player' && localState.playerEffects[ev.role]?.flowerOnAction && receiver) {
+        signatureVfx.spawnFlowersAt(receiver.position.x, receiver.position.z, 1.0);
       }
       if (isLiveMatch) {
         soundFX.playBallHit('receive', 0.78);
@@ -925,10 +948,19 @@ function handleMatchEvent(ev) {
     }
 
     case 'BALL_TOSSED': {
+      signatureVfx.clearAllFlightEffects(); // ← 追加
       const feeder =
         ev.team === 'player' ? playerTeam.getAthlete(ev.role) : opponentTeam[ev.role];
       if (feeder) {
         feeder.triggerAction(ANIM_STATES.TOSS, 0.58 * ANIM_DURATION_SCALE, 0, 0);
+      }
+      if (ev.team === 'player') {
+        const tossFx = localState.playerEffects[ev.role || 'feeder'];
+        if (tossFx?.tossBallGold) signatureVfx.setBallGlowGold(true);
+        if (tossFx?.tossBallFreeze) signatureVfx.setBallFrozen(true);
+        if (tossFx?.flowerOnAction && feeder) {
+          signatureVfx.spawnFlowersAt(feeder.position.x, feeder.position.z, 1.0);
+        }
       }
       if (isLiveMatch) {
         soundFX.playBallHit('toss', 0.72);
@@ -1050,6 +1082,11 @@ function handleMatchEvent(ev) {
     }
 
     case 'ATTACK_LAUNCHED': {
+      if (signatureVfx.iceBallActive) {
+        signatureVfx.shatterIce(ev.origin);
+      }
+      // アタックが飛ぶ瞬間にYUTAの金ボールを終了し、アタッカー自身の演出へ切替
+      signatureVfx.clearAllFlightEffects(); // ← 追加
       localState.lastScoringAttackType = ev.attackType;
       const spec = ATTACK_VFX[ev.attackType] || ATTACK_VFX.scissors;
       const dir = new THREE.Vector3(
@@ -1057,6 +1094,15 @@ function handleMatchEvent(ev) {
         ev.trajectory.velocity.vy,
         ev.trajectory.velocity.vz
       ).normalize();
+
+      const atkFx = ev.team === 'player' ? localState.playerEffects[ev.role || 'killer'] : null;
+      if (atkFx?.goldImpact) signatureVfx.spawnGoldImpact(ev.origin);
+      if (atkFx?.sparkImpact) signatureVfx.spawnSparkImpact(ev.origin);
+      if (atkFx?.dragonTrail) {
+        signatureVfx.startDragon(atkFx.dragonColor, atkFx.dragonAccent);
+      }
+      if (atkFx?.ballRocket) signatureVfx.startRocket();
+      if (atkFx?.girlCheer && isLiveMatch) signatureVfx.playGirlCheer();
 
       if (isLiveMatch) {
         if (ev.attackType === 'rolling') {
@@ -1068,6 +1114,12 @@ function handleMatchEvent(ev) {
 
       sceneManager.spawnImpactEffect(ev.origin, {
         ...spec.vfx,
+        color: atkFx?.goldImpact ? 0xfacc15 : atkFx?.sparkImpact ? 0xffffff : spec.vfx.color,
+        secondaryColor: atkFx?.goldImpact
+          ? 0xfef08a
+          : atkFx?.sparkImpact
+            ? 0xf97316
+            : spec.vfx.secondaryColor,
         intensity: ev.timingGrade === 'PERFECT' ? spec.vfx.intensity * 1.18 : spec.vfx.intensity,
         direction: dir,
       });
@@ -1129,6 +1181,9 @@ function handleMatchEvent(ev) {
     }
 
     case 'NET_HIT': {
+      if (ev.netType === 'net_fault') {
+        signatureVfx.clearAllFlightEffects(); // ← 追加
+      }
       if (isLiveMatch) {
         soundFX.playNetHit(ev.netType);
       }
@@ -1146,6 +1201,7 @@ function handleMatchEvent(ev) {
     }
 
     case 'BLOCK_COLLISION': {
+      signatureVfx.clearAllFlightEffects();
       localState.lastScoringAttackType = ev.outcome;
       if (isLiveMatch) {
         soundFX.playBlockCollision(ev.outcome);
@@ -1215,6 +1271,7 @@ function handleMatchEvent(ev) {
     }
 
     case 'POINT_SCORED': {
+      signatureVfx.clearAllFlightEffects(); // ← 追加（各caseの先頭に1行）
       localState.queuedServeReceive = null;
       localState.queuedAttackReceive = null;
       inputAdapter.setGestureMode('idle');
@@ -1243,6 +1300,7 @@ function handleMatchEvent(ev) {
     }
 
     case 'SET_ENDED': {
+      signatureVfx.clearAllFlightEffects(); // ← 追加（各caseの先頭に1行）
       hud.updateScoreboard(ev.snapshot);
       if (isLiveMatch) {
         soundFX.playWhistle('set_end');
@@ -1259,6 +1317,7 @@ function handleMatchEvent(ev) {
     }
 
     case 'MATCH_ENDED': {
+      signatureVfx.clearAllFlightEffects(); // ← 追加（各caseの先頭に1行）
       inputAdapter.setGestureMode('idle');
       hud.updateScoreboard(ev.snapshot);
       hud.setMode('idle');
@@ -1526,6 +1585,8 @@ function updateMenuBackground(dt) {
 /* ==========================================================================
  * データ読込（characters.json / stages.json）＆ MenuFlow 起動
  * ========================================================================== */
+const IS_DEBUG_MODE = new URLSearchParams(window.location.search).has('debug');
+let debugCharactersCache = [];
 
 async function initGameDataAndMenus() {
   const [charsRes, stagesRes] = await Promise.all([
@@ -1535,8 +1596,16 @@ async function initGameDataAndMenus() {
   const charsJson = await charsRes.json();
   const stagesJson = await stagesRes.json();
 
+  // === [DEBUG ONLY] 実装時に削除 ===
+  const rawCharacters = charsJson.characters || [];
+  debugCharactersCache = rawCharacters;
+  const charactersForMenu = IS_DEBUG_MODE
+    ? rawCharacters.map((c) => ({ ...c, unlockedByDefault: true }))
+    : rawCharacters;
+  // === [/DEBUG ONLY] ===
+
   menuFlow = new MenuFlow({
-    characters: charsJson.characters || [],
+    characters: charactersForMenu, // ← 実装時は charsJson.characters || [] に戻す
     stages: stagesJson.stages || [],
     getMatchSnapshot: () => matchEngine.getSnapshot(),
     onStartMatch: (payload) => startTourMatch(payload),
@@ -1548,6 +1617,7 @@ async function initGameDataAndMenus() {
       hud.hideMatchResult();
       ballRenderer.clearTrail();
       ballRenderer.hideLandingRing();
+      signatureVfx.clearAllFlightEffects(); // ← 追加
     },
   });
 
@@ -1590,6 +1660,7 @@ function animate() {
     const snap = matchEngine.getSnapshot();
 
     // 2. ボール描画＆着弾リング更新
+    
     let activeBallPos = null;
     if (
       (snap.state === MATCH_STATES.RALLY || snap.state === MATCH_STATES.SERVE_TOSS) &&
@@ -1622,6 +1693,16 @@ function animate() {
       activeBallPos = localState.bouncePos;
     }
 
+    const sigBallPos =
+      (snap.state === MATCH_STATES.RALLY || snap.state === MATCH_STATES.SERVE_TOSS) && snap.ball
+        ? activeBallPos
+        : null;
+    const sigBallVel =
+      sigBallPos && snap.ball
+        ? { vx: snap.ball.vx, vy: snap.ball.vy, vz: snap.ball.vz }
+        : null;
+    signatureVfx.update(simDt, sigBallPos, sigBallVel);
+
     // 3. プレイヤー側タッチ判定・HUD更新
     updatePlayerGameplay(simDt, snap, actorsSnapshot);
 
@@ -1642,10 +1723,22 @@ function animate() {
       snap.state === MATCH_STATES.SERVE_WAIT || snap.state === MATCH_STATES.SERVE_TOSS;
 
     let teamPhase = isServePhase ? 'serve_hold' : 'idle';
+    let holdNonActive = false;
+
     if (snap.state === MATCH_STATES.RALLY) {
       if (snap.rallyTouchTeam === 'player') {
-        teamPhase =
-          snap.touchCount === 0 ? 'incoming' : snap.touchCount === 1 ? 'to_feeder' : 'to_killer';
+        const isIncomingFastServe =
+          snap.touchCount === 0 &&
+          snap.isServeBallInFlight &&
+          snap.trajectory?.shotType !== 'FEINT_SERVE';
+
+        if (isIncomingFastServe) {
+          teamPhase = 'incoming';
+          holdNonActive = true; // 速球サーブ飛来中はレシーブが上がるまで非操作キャラを動かさない
+        } else {
+          teamPhase =
+            snap.touchCount === 0 ? 'incoming' : snap.touchCount === 1 ? 'to_feeder' : 'to_killer';
+        }
       } else {
         teamPhase = 'attack_flight';
       }
@@ -1653,12 +1746,12 @@ function animate() {
 
     playerTeam.update(simDt, moveVec, {
       phase: teamPhase,
+      holdNonActive, // ← 追加
       touchCount: snap.rallyTouchTeam === 'player' ? snap.touchCount : 0,
       ballPos: activeBallPos,
       ballTarget: snap.trajectory ? snap.trajectory.target : null,
       tossTarget: snap.tossTarget,
       serveFormation: isServePhase ? matchEngine.getServeFormation('player') : null,
-      
     });
 
     // 5. 相手3人チーム本格CPU思考AI更新
