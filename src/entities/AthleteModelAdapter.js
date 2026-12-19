@@ -1394,47 +1394,195 @@ export class AthleteModelAdapter {
     };
   }
 
+  /* ------------------------------------------------------------------------
+   * Block（背面〜半身で右脚を一直線に高く突き上げるハイブロック →
+   *        ほぼその姿勢のまま左脚だけを下ろして左足一本で着地＆硬直）
+   * - 0.00..0.11: 踏み切りしゃがみ＆ネット背向けターン
+   * - 0.11..0.51: 空中ハイブロック（右脚まっすぐ高挙上・左脚軽く畳み）
+   * - 0.51..0.85: 左足1本で接地〜膝で衝撃吸収しながら片足ホールド（速攻封じ）
+   * - 0.85..1.00: 右脚を下ろして正面の構えへ復帰
+   * ------------------------------------------------------------------------ */
+  /* ------------------------------------------------------------------------
+   * Block（背面〜半身ハイブロック・空中は両足の裏が下向き →
+   *        左足1本で着地した直後に右足を下ろし、低い体勢で立て直す硬直）
+   * - 0.00..0.11: 踏み切りしゃがみ＆背面ターン
+   * - 0.11..0.51: 空中ハイブロック（右脚高挙上・両足の靴底が下向き）
+   * - 0.51..0.70: 左足1本で接地し、衝撃を吸収しながら右脚を床へ下ろす
+   * - 0.70..0.90: 両足着地後の低いリカバリー姿勢（速攻封じ硬直）
+   * - 0.90..1.00: 正面の構えへ起き上がり
+   * ------------------------------------------------------------------------ */
   _computeBlockPose(p) {
-    const crouch = AthleteModelAdapter._bell(p, 0.0, 0.08, 0.18);
-    const airPhase = THREE.MathUtils.clamp((p - 0.1) / 0.74, 0, 1);
-    const jumpArc = Math.sin(airPhase * Math.PI);
-    const wallHold = AthleteModelAdapter._bell(p, 0.14, 0.46, 0.82);
-    const land = AthleteModelAdapter._bell(p, 0.8, 0.9, 1.0);
+    const smooth = (t) => {
+      const c = THREE.MathUtils.clamp(t, 0, 1);
+      return c * c * (3 - 2 * c);
+    };
 
-    let turnYaw = 0;
+    const crouch = AthleteModelAdapter._bell(p, 0.0, 0.06, 0.13);
+    const airPhase = THREE.MathUtils.clamp((p - 0.11) / 0.4, 0, 1);
+    const jumpArc = Math.sin(airPhase * Math.PI);
+
+    // ブロック姿勢（上体左傾き＋右脚高挙上）：
+    // 左足着地（p = 0.51）の瞬間までキープし、着地直後（p = 0.52..0.70）で右脚を下ろす
+    let rightLegHold = 0;
     if (p < 0.18) {
-      const t = THREE.MathUtils.clamp(p / 0.18, 0, 1);
-      turnYaw = Math.PI * (t * t * (3 - 2 * t));
-    } else if (p <= 0.78) {
-      turnYaw = Math.PI;
-    } else {
-      const t = THREE.MathUtils.clamp((p - 0.78) / 0.22, 0, 1);
-      turnYaw = Math.PI * (1 - (t * t * (3 - 2 * t)));
+      rightLegHold = smooth((p - 0.05) / 0.13);
+    } else if (p < 0.52) {
+      rightLegHold = 1;
+    } else if (p < 0.7) {
+      rightLegHold = 1 - smooth((p - 0.52) / 0.18);
     }
 
-    return {
-      hipsPos: [0, 0.89 - 0.18 * crouch + 0.82 * jumpArc - 0.12 * land, 0],
-      hipsRot: [0.14 * wallHold, turnYaw, -0.08 * wallHold],
-      spineRot: [0.24 * crouch - 0.22 * wallHold + 0.14 * land, 0, 0],
-      chestRot: [-0.14 * wallHold, 0, 0],
-      neckRot: [0.16 * wallHold, 0, 0],
-      headRot: [0.12 * wallHold, 0, 0],
+    // 背面ターン：着地後に右足が降りるタイミング（p = 0.66..0.92）で正面へ戻す
+    const targetYaw = Math.PI * 0.88;
+    // 背面ターン進行度（0..1）
+    let turnRatio = 0;
+    if (p < 0.14) {
+      turnRatio = smooth(p / 0.14);
+    } else if (p < 0.66) {
+      turnRatio = 1;
+    } else if (p < 0.92) {
+      turnRatio = 1 - smooth((p - 0.66) / 0.26);
+    }
+    const turnYaw = Math.PI * 0.88 * turnRatio;
 
-      shoulderL: [0.28 * wallHold - 0.22 * crouch, 0.18 * wallHold, 0.06],
-      elbowL: [-1.58 * wallHold - 0.55 * (1 - wallHold), 0, 0],
-      shoulderR: [0.28 * wallHold - 0.22 * crouch, -0.18 * wallHold, -0.06],
-      elbowR: [-1.58 * wallHold - 0.55 * (1 - wallHold), 0, 0],
+    // 左脚の着地進行度（p = 0.43..0.51 で真下へ伸ばして左足1本接地）
+    const landExtend =
+      p < 0.88 ? smooth((p - 0.43) / 0.08) : 1 - smooth((p - 0.88) / 0.12);
 
-      hipL: [-0.38 * crouch - 0.58 * wallHold - 0.3 * land, 0.24 * wallHold, 0.32 * wallHold],
-      kneeL: [0.76 * crouch + 0.62 * wallHold + 0.62 * land, 0, 0],
-      ankleL: [0.35 * wallHold - 0.22 * land, 0, 0],
+    // 着地後の衝撃吸収＆低いリカバリーしゃがみ（硬直中の体勢立て直し）
+    let recoverCrouch = 0;
+    if (p >= 0.5 && p < 0.64) {
+      recoverCrouch = smooth((p - 0.5) / 0.14);
+    } else if (p >= 0.64 && p < 0.82) {
+      recoverCrouch = 1;
+    } else if (p >= 0.82) {
+      recoverCrouch = 1 - smooth((p - 0.82) / 0.18);
+    }
 
-      hipR: [-0.38 * crouch - 1.68 * wallHold - 0.28 * land, -0.35 * wallHold, -0.46 * wallHold],
-      kneeR: [0.76 * crouch + 0.24 * wallHold + 0.58 * land, 0, 0],
-      ankleR: [0.46 * wallHold - 0.2 * land, 0, -0.16 * wallHold],
+    // 右脚が降り切って両足接地している度合い（p = 0.56..0.72 で立ち上がり、p = 0.88..1.00 で復帰）
+    const rightLanded =
+      p < 0.88 ? smooth((p - 0.56) / 0.16) : 1 - smooth((p - 0.88) / 0.12);
+
+    // 骨盤の左傾き（右脚が降りるのに合わせて水平へ戻す）
+    const leanZ = 0.62 * rightLegHold;
+    const hipsPitch = 0.1 * rightLegHold + 0.08 * recoverCrouch;
+
+    // 左脚：空中は折り畳みつつ靴底を下向きに保ち、着地時は真下へ伸ばして衝撃吸収
+    const airLeftHipX = -0.52 * rightLegHold;
+    const airLeftHipZ = leanZ; // 骨盤の左傾きを打ち消して左足の裏を真下へ
+    const airLeftKneeX = 1.05 * rightLegHold;
+    const airLeftAnkleX = -0.62 * rightLegHold;
+
+    const groundKneeBend = 0.36 + 0.54 * recoverCrouch;
+    const landLeftHipX = -hipsPitch - groundKneeBend * 0.52;
+    const landLeftHipZ = leanZ;
+    const landLeftKneeX = groundKneeBend;
+    const landLeftAnkleX = -groundKneeBend * 0.48;
+
+    const hipLX =
+      -0.36 * crouch + THREE.MathUtils.lerp(airLeftHipX, landLeftHipX, landExtend);
+    const hipLZ = THREE.MathUtils.lerp(airLeftHipZ, landLeftHipZ, landExtend);
+    const kneeLX =
+      0.72 * crouch + THREE.MathUtils.lerp(airLeftKneeX, landLeftKneeX, landExtend);
+    const ankleLX = THREE.MathUtils.lerp(airLeftAnkleX, landLeftAnkleX, landExtend);
+
+    // 右脚：空中は高く突き上げて靴底を真下向きに固定 → 着地直後から床へ下ろして両足リカバリーへ
+    const landRightHipX = (-hipsPitch - groundKneeBend * 0.52) * rightLanded;
+    const landRightKneeX = groundKneeBend * rightLanded;
+    const landRightAnkleX = -groundKneeBend * 0.48 * rightLanded;
+
+    // 床 y = 0 にぴったり接地する腰高さ＆横オフセット
+    const hipHalfW = 0.102;
+    const kneeDrop = 0.825 * (1 - Math.cos(groundKneeBend * 0.5));
+    const groundHipY = 0.895 + hipHalfW * Math.sin(leanZ) - kneeDrop;
+    const baseHipY = THREE.MathUtils.lerp(0.89, groundHipY, landExtend);
+    const hipsY = baseHipY - 0.18 * crouch + 0.88 * jumpArc;
+    const hipsX = hipHalfW * (1 - Math.cos(leanZ)) * landExtend;
+
+    const pose = {
+      
+      hipsPos: [hipsX, hipsY, 0],
+      hipsRot: [hipsPitch, turnYaw, -leanZ],
+
+      spineRot: [
+        0.22 * crouch + 0.12 * rightLegHold + 0.3 * recoverCrouch,
+        0.12 * rightLegHold,
+        -0.14 * rightLegHold,
+      ],
+      chestRot: [
+        0.08 * rightLegHold + 0.12 * recoverCrouch,
+        0.14 * rightLegHold,
+        -0.08 * rightLegHold,
+      ],
+      neckRot: [-0.08 * rightLegHold - 0.2 * recoverCrouch, -0.2 * rightLegHold, 0.28 * rightLegHold],
+      headRot: [-0.06 * rightLegHold - 0.14 * recoverCrouch, -0.2 * rightLegHold, 0.22 * rightLegHold],
+
+      // 両腕：空中はネットタッチ回避、着地リカバリー中は左右に軽く広げてバランスを取る
+      shoulderL: [
+        -0.22 * crouch - 0.36 * rightLegHold - 0.32 * recoverCrouch,
+        0.16 * rightLegHold,
+        0.2 + 0.24 * rightLegHold + 0.38 * recoverCrouch,
+      ],
+      elbowL: [-0.55 - 0.35 * rightLegHold - 0.2 * recoverCrouch, 0, 0],
+      shoulderR: [
+        -0.22 * crouch - 0.42 * rightLegHold - 0.32 * recoverCrouch,
+        -0.2 * rightLegHold,
+        -0.2 - 0.18 * rightLegHold - 0.38 * recoverCrouch,
+      ],
+      elbowR: [-0.55 - 0.72 * rightLegHold - 0.2 * recoverCrouch, 0, 0],
+
+      // 左脚
+      hipL: [hipLX, 0.08 * rightLegHold * (1 - landExtend), hipLZ],
+      kneeL: [kneeLX, 0, 0],
+      ankleL: [ankleLX, 0, 0],
+
+      // 右脚：空中は外旋(-1.48)＋高挙上(-1.58)＋足首調整(+1.48)で靴底が下を向く
+      hipR: [
+        -0.34 * crouch - 0.08 * rightLegHold + landRightHipX,
+        -1.48 * rightLegHold,
+        -1.58 * rightLegHold,
+      ],
+      kneeR: [0.68 * crouch + 0.28 * rightLegHold + landRightKneeX, 0, 0],
+      ankleR: [1.48 * rightLegHold + landRightAnkleX, 0, 0.22 * rightLegHold],
     };
+    const worldYaw =
+      this.root.rotation.y + (this.root.parent ? this.root.parent.rotation.y : 0);
+    const isOpponentSide = Math.cos(worldYaw) > 0; // yaw ≒ 0（相手側）を自動判定
+
+    if (isOpponentSide) {
+      const mirrored = AthleteModelAdapter._mirrorPose(pose);
+      // 自陣(yaw=PI + 0.88PI = -0.12PI)の左右鏡像になるよう、相手側(yaw=0)は +0.12PI へ滑らかに向ける
+      mirrored.hipsRot[1] = Math.PI * 0.12 * turnRatio;
+      return mirrored;
+    }
+
+    return pose;
   }
 
+  static _mirrorPose(pose) {
+    const mRot = (r) => [r[0], -r[1], -r[2]];
+    return {
+      hipsPos: [-pose.hipsPos[0], pose.hipsPos[1], pose.hipsPos[2]],
+      hipsRot: mRot(pose.hipsRot),
+      spineRot: mRot(pose.spineRot),
+      chestRot: mRot(pose.chestRot),
+      neckRot: mRot(pose.neckRot),
+      headRot: mRot(pose.headRot),
+
+      shoulderL: mRot(pose.shoulderR),
+      elbowL: mRot(pose.elbowR),
+      shoulderR: mRot(pose.shoulderL),
+      elbowR: mRot(pose.elbowL),
+
+      hipL: mRot(pose.hipR),
+      kneeL: mRot(pose.kneeR),
+      ankleL: mRot(pose.ankleR),
+
+      hipR: mRot(pose.hipL),
+      kneeR: mRot(pose.kneeL),
+      ankleR: mRot(pose.ankleL),
+    };
+  }
 
   static _bell(p, start, peak, end) {
     if (p <= start || p >= end) return 0;

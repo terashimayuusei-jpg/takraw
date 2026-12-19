@@ -171,17 +171,38 @@ export class Athlete {
     return THREE.MathUtils.clamp((1 - flx / 100) * 0.6, 0.03, 0.44);
   }
 
+  /**
+   * ブロック跳躍〜左足1本着地＆復帰までの一連の硬直中か（移動・速攻ジャンプ不可）
+   */
+  isBlockBusy() {
+    return Boolean(this.action && this.action.state === ANIM_STATES.BLOCK);
+  }
+
+  /**
+   * ブロックの空中判定が有効な区間か（p: 0.08〜0.51 の間のみブロック成立）
+   */
+  isBlockAirborne() {
+    if (!this.action || this.action.state !== ANIM_STATES.BLOCK) return false;
+    const p = this.action.elapsed / Math.max(this.action.duration, 0.01);
+    return p >= 0.08 && p <= 0.51;
+  }
+
   isAirborne() {
     if (!this.action) return false;
+    if (this.action.state === ANIM_STATES.BLOCK) {
+      return this.isBlockAirborne();
+    }
     return (
       this.action.state === ANIM_STATES.JUMP ||
-      this.action.state === ANIM_STATES.BLOCK ||
       this.action.state === ANIM_STATES.SCISSORS ||
       this.action.state === ANIM_STATES.ROLLING
     );
   }
 
   getTotalJumpElevation() {
+    if (this.action?.state === ANIM_STATES.BLOCK && !this.isBlockAirborne()) {
+      return 0;
+    }
     const modelElev = this.model ? this.model.getJumpElevation() : 0;
     const baseElev = Math.max(modelElev, this._customJumpElev);
     const liftRatio = THREE.MathUtils.clamp(baseElev / 0.85, 0, 1.25);
@@ -440,6 +461,8 @@ export class Athlete {
       const targetElev = Math.max(0, this._customJumpElev + this.getJumpLiftBonus() * liftRatio);
       // モデル側の独自上下動を差し引いて、完全に _customJumpElev ベースで空中維持する
       extraY = targetElev - modelElev;
+    } else if (this.action?.state === ANIM_STATES.BLOCK && !this.isBlockAirborne()) {
+      extraY = 0; // 左足1本着地・復帰中は床にぴったり接地
     } else {
       const liftRatio = THREE.MathUtils.clamp(modelElev / 0.8, 0, 1.25);
       extraY = Math.max(0, this.getJumpLiftBonus() * liftRatio);

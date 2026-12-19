@@ -65,6 +65,9 @@ export const AI_PRESETS = Object.freeze({
 
 export const DEFAULT_AI_PROFILE = AI_PRESETS.standard;
 
+const CPU_BLOCK_JUDGE_OFFSET_X = 0.55; // MatchEngine の BLOCK_HIT_OFFSET_X と合わせる
+const CPU_ATTACK_RECOVERY_TIME = 0.85; // CPUアタック後の着地硬直（秒）
+
 function normalizeAttackWeights(rawWeights) {
   const rolling = Math.max(0, Number(rawWeights?.rolling ?? 0.52));
   // 旧 stages.json に tap が残っていてもシザース側へ自然に吸収
@@ -125,6 +128,8 @@ export class CpuBrain {
     this._tossPlan = null;
     this._attackPlan = null;
     this._jumpInitiated = false;
+    this._attackRecoveryTimer = 0;   // ← 追加
+    this._attackRecoveryRole = null; // ← 追加
   }
 
   onMatchEvent(ev) {
@@ -165,11 +170,13 @@ export class CpuBrain {
         if (ev.team === this.enemySide) {
           this._blockJumpUsed = false;
           this._blockReactionTimer =
-            this.profile.blockReactionDelay * THREE.MathUtils.randFloat(0.8, 1.25);
+            this.profile.blockReactionDelay * THREE.MathUtils.randFloat(0.55, 0.9);
           this._blockAnticipatedHeight = ev.trajectory?.apex?.y ?? 2.6;
 
-          const trueSpotX = ev.attackSpot?.x ?? ev.trajectory?.target?.x ?? 0;
-          const readErr = (1 - this.profile.blockReadSkill) * THREE.MathUtils.randFloat(-0.95, 0.95);
+          // 上げた足の判定位置がアタッカー正面に合うよう、ブロッカーの目標Xをオフセット
+          const judgeOffset = this.teamSide === 'opponent' ? CPU_BLOCK_JUDGE_OFFSET_X : -CPU_BLOCK_JUDGE_OFFSET_X;
+          const trueSpotX = (ev.attackSpot?.x ?? ev.trajectory?.target?.x ?? 0) - judgeOffset;
+          const readErr = (1 - this.profile.blockReadSkill) * THREE.MathUtils.randFloat(-0.65, 0.65);
           this._blockTargetX = THREE.MathUtils.clamp(trueSpotX + readErr, -2.55, 2.55);
         } else {
           this._attackPlan = null;
@@ -177,13 +184,14 @@ export class CpuBrain {
         break;
 
       case 'ATTACK_JUMPED':
-        // プレイヤーがアタック用ジャンプを開始した瞬間のリアクションブロック読み
+        // 2重抽選を廃止し、プレイヤーのジャンプに合わせてしっかりブロックへ跳ぶ
         if (ev.team === this.enemySide && !this._blockJumpUsed) {
           const sample = this.matchEngine.getBallSample();
-          if (sample && Math.random() < this.profile.blockReadSkill * 0.55) {
+          if (sample) {
             this._tryReactiveBlockJump(
               sample.y >= 2.5 ? 'rolling' : 'scissors',
-              sample
+              sample,
+              true
             );
           }
         }
@@ -204,16 +212,24 @@ export class CpuBrain {
         this._attackPlan = null;
         this._jumpInitiated = false;
         break;
+      case 'ATTACK_WHIFFED':
+        if (ev.team === this.teamSide) {
+          this._attackRecoveryTimer = CPU_ATTACK_RECOVERY_TIME * 0.75;
+          this._attackRecoveryRole = ev.role || 'killer';
+        }
+        break;
+
       case 'ATTACK_LAUNCHED':
       case 'NET_HIT':
+        if (ev.type === 'ATTACK_LAUNCHED' && ev.team === this.teamSide) {
+          this._attackRecoveryTimer = CPU_ATTACK_RECOVERY_TIME;
+          this._attackRecoveryRole = ev.role || 'killer';
+        }
         this._reactionTimer = this.profile.reactionDelay * THREE.MathUtils.randFloat(0.8, 1.2);
         this._evaluatedTrajRef = null;
         this._tossPlan = null;
         this._attackPlan = null;
         this._jumpInitiated = false;
-        break;
-
-      default:
         break;
     }
   }
@@ -225,6 +241,10 @@ export class CpuBrain {
     if (this._reactionTimer > 0) this._reactionTimer = Math.max(0, this._reactionTimer - dt);
     if (this._blockReactionTimer > 0) {
       this._blockReactionTimer = Math.max(0, this._blockReactionTimer - dt);
+    }
+    if (this._attackRecoveryTimer > 0) {
+      this._attackRecoveryTimer = Math.max(0, this._attackRecoveryTimer - dt);
+      if (this._attackRecoveryTimer <= 0) this._attackRecoveryRole = null;
     }
 
     const ballPos = snap.ball;
@@ -297,26 +317,32 @@ export class CpuBrain {
       this._updateOffenseTactics(dt, snap, actorsSnapshot, targets);
     }
 
-    // 5. ジャンプ滞空・アタック予備動作中はキラーを打点へ滑らかにホーミング
-    const isAttackHoming =
+    // 5. ジャンプ滞空・アタック予備動作中は空中移動させず、その場に固定する
+    const isAttackLocked =
       (snap.pendingAttack && snap.pendingAttack.team === this.teamSide) ||
       (snap.pendingJump && snap.pendingJump.team === this.teamSide);
-    if (isAttackHoming) {
+    if (isAttackLocked) {
       const role = snap.pendingAttack?.role || snap.pendingJump?.role || 'killer';
       const attacker = this.athletes[role];
       if (attacker) {
-        const rate = snap.pendingAttack ? 10 : 6;
-        const homing = 1 - Math.exp(-rate * dt);
-        attacker.position.x = THREE.MathUtils.lerp(attacker.position.x, snap.ball.x, homing);
-        attacker.position.z = THREE.MathUtils.lerp(
-          attacker.position.z,
-          this.sideSign * Math.max(0.58, Math.abs(snap.ball.z) + 0.16),
-          homing
-        );
+        targets[role] = {
+          x: attacker.position.x,
+          z: attacker.position.z,
+          speed: 0,
+        };
         attacker.yaw = this.teamSide === 'opponent' ? 0 : Math.PI;
       }
     }
-
+    if (this._attackRecoveryTimer > 0 && this._attackRecoveryRole) {
+      const locked = this.athletes[this._attackRecoveryRole];
+      if (locked) {
+        targets[this._attackRecoveryRole] = {
+          x: locked.position.x,
+          z: locked.position.z,
+          speed: 0,
+        };
+      }
+    }
     // 6. 3人全員の移動を反映
     for (const role of ['tekong', 'feeder', 'killer']) {
       const t = targets[role];
@@ -426,18 +452,21 @@ export class CpuBrain {
         speed: 0.84 * spd,
       };
 
+      // _updateDefenseTactics() 内の if (snap.touchCount === 2) 末尾を差し替え
       if (
         !this._blockJumpUsed &&
         !snap.pendingAttack &&
         this._blockReactionTimer <= 0 &&
+        !(this._attackRecoveryTimer > 0 && this._attackRecoveryRole === 'killer') &&
         sample.vy < 0 &&
-        sample.y <= 3.1 &&
-        sample.y >= 2.35
+        sample.y <= 3.45 &&
+        sample.y >= 1.85
       ) {
         const killer = this.athletes.killer;
-        const distX = Math.abs(killer.position.x - sample.x);
+        const judgeOffset = this.teamSide === 'opponent' ? CPU_BLOCK_JUDGE_OFFSET_X : -CPU_BLOCK_JUDGE_OFFSET_X;
+        const distX = Math.abs(killer.position.x + judgeOffset - sample.x);
         const inZone = Math.abs(killer.position.z) < PHYSICS.BLOCK_ZONE_Z;
-        if (inZone && distX <= 0.58 && Math.random() < this.profile.blockJumpTimingSkill * dt * 4.5) {
+        if (inZone && distX <= 0.95 && Math.random() < this.profile.blockJumpTimingSkill * dt * 8.5) {
           this._blockJumpUsed = true;
           this.matchEngine.dispatchAction(
             { type: 'BLOCK_JUMP', team: this.teamSide, role: 'killer' },
@@ -448,19 +477,22 @@ export class CpuBrain {
     }
   }
 
-  _tryReactiveBlockJump(attackType, ballPos) {
+  _tryReactiveBlockJump(attackType, ballPos, isJumpRead = false) {
     if (!ballPos) return;
+    if (this._attackRecoveryTimer > 0 && this._attackRecoveryRole === 'killer') return;
     const killer = this.athletes.killer;
     if (Math.abs(killer.position.z) >= PHYSICS.BLOCK_ZONE_Z) return;
 
-    const typeReadFactor = attackType === 'rolling' ? 1.12 : 0.92;
+    const judgeOffset = this.teamSide === 'opponent' ? CPU_BLOCK_JUDGE_OFFSET_X : -CPU_BLOCK_JUDGE_OFFSET_X;
+    const typeReadFactor = attackType === 'rolling' ? 1.15 : 0.98;
     const maxReactDist =
-      (attackType === 'rolling' ? 1.42 : 1.18) *
-      (0.65 + 0.45 * this.profile.blockReadSkill);
+      (attackType === 'rolling' ? 1.85 : 1.65) *
+      (0.7 + 0.4 * this.profile.blockReadSkill);
 
-    if (Math.abs(killer.position.x - ballPos.x) > maxReactDist) return;
+    if (Math.abs(killer.position.x + judgeOffset - ballPos.x) > maxReactDist) return;
 
-    const chance = Math.min(0.95, this.profile.blockJumpTimingSkill * typeReadFactor);
+    const baseChance = isJumpRead ? 0.25 : 0.2;
+    const chance = Math.min(0.95, baseChance + this.profile.blockJumpTimingSkill * typeReadFactor * 0.85);
     if (Math.random() <= chance) {
       this._blockJumpUsed = true;
       this.matchEngine.dispatchAction(

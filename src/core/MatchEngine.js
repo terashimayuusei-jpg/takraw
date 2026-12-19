@@ -61,6 +61,9 @@ const ATTACK_TIMING = Object.freeze({
   GOOD_HEIGHT_DIFF: 0.66,            // グッド判定 (m)
   WHIFF_HEIGHT_DIFF: 1.1,           // これ以上ズレたら空振り (m)
 });
+
+const BLOCK_HIT_OFFSET_X = 0.2;
+
 function normalize4Stats(rawStats) {
   const pow = rawStats?.POW ?? 65;
   const jmp = rawStats?.JMP ?? 65;
@@ -425,6 +428,7 @@ export class MatchEngine {
         if (blocker) {
           const blockerForEval = {
             ...blocker,
+            x: this._getBlockJudgeX(blocker, defendingTeam), // ← 追加
             stats: normalize4Stats(blocker.stats),
           };
           const blockResult = evaluateBlockCollision(this.trajectory, blockerForEval, attackerStats);
@@ -680,7 +684,7 @@ export class MatchEngine {
     const timingQuality = command.timingQuality ?? 0.82;
     const timingGrade = command.timingGrade || 'GOOD';
     // フェイント時は 0〜1 のまま渡す（通常サーブのみ下限 0.45）
-const powerRatio = command.isFeint
+    const powerRatio = command.isFeint
   ? Math.max(0, Math.min(1, command.powerRatio ?? 0.5))
   : Math.max(0.45, Math.min(1, command.powerRatio ?? timingQuality));
 
@@ -1145,6 +1149,16 @@ const origin = {
     return true;
   }
 
+  /**
+   * ブロック判定用の X 座標を返す（キャラの移動・見た目座標は変更しない）
+   * 空中ブロック中（isJumping === true）のみ横方向へオフセットする
+   */
+  _getBlockJudgeX(actor, defendingTeam) {
+    if (!actor?.isJumping) return actor.x;
+    const sideSign = defendingTeam === 'player' ? -1 : 1;
+    return actor.x + sideSign * BLOCK_HIT_OFFSET_X;
+  }
+
   _pickActiveBlocker(defendingTeam, xAtNet, actors) {
     const teamActors = actors?.[defendingTeam];
     if (!teamActors) return null;
@@ -1156,7 +1170,8 @@ const origin = {
       const a = teamActors[role];
       if (!a) continue;
       if (Math.abs(a.z) >= PHYSICS.BLOCK_ZONE_Z) continue;
-      const dx = Math.abs(a.x - xAtNet);
+      const judgeX = this._getBlockJudgeX(a, defendingTeam); // ← 変更
+      const dx = Math.abs(judgeX - xAtNet);
       const jumpBonus = a.isJumping ? -0.45 : 0;
       const score = dx + jumpBonus;
       if (score < bestScore) {

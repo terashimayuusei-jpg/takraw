@@ -14,10 +14,9 @@ export class TpsCamera {
   constructor(camera) {
     this.camera = camera;
 
-    this.baseOffsetY = CAMERA.TPS_OFFSET_Y; // 3.2m
-    this.baseOffsetZ = CAMERA.TPS_OFFSET_Z; // 5.2m
-    this.diagonalShoulderX = 0.52;
-
+    this.baseOffsetY = 2.35; // 元: CAMERA.TPS_OFFSET_Y (3.2m)
+    this.baseOffsetZ = 3.65; // 元: CAMERA.TPS_OFFSET_Z (5.2m)
+    this.diagonalShoulderX = 0.4; // 元: 0.52
     // 追従ダンピング
     this.posSmoothX = 6.2;
     this.posSmoothY = 6.0;

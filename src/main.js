@@ -195,12 +195,21 @@ const localState = {
   queuedAttackReceive: null, // { timer, role, timingQuality, timingGrade }
   queuedServeReceive: null, // { timer, role, timingQuality, timingGrade }
   lastAimInput: { x: 0, z: 0, holdTimer: 0 }, // ※項目4のアタック打ち分け用
+  attackRecoveryTimer: 0,      // ← 追加
+  attackRecoveryRole: null,    // ← 追加
   playerEffects: { tekong: null, feeder: null, killer: null }, // ← 追加
   // 得点着弾後の視覚バウンド演出
   bounceActive: false,
   bouncePos: new THREE.Vector3(),
   bounceVel: new THREE.Vector3(),
+  
 };
+
+// アタック着地後の行動硬直時間（秒）※モーション速度は変えない
+const ATTACK_RECOVERY = Object.freeze({
+  LAUNCHED: 0.85,
+  WHIFFED: 0.65,
+});
 
 function getFlxWindowScale(stats) {
   const base = QTE?.FLX_BASE_STAT ?? 65;
@@ -217,7 +226,7 @@ function buildActorsSnapshot() {
     x: athlete.position.x,
     y: athlete.position.y,
     z: athlete.position.z,
-    isJumping: Boolean(athlete.action && athlete.action.state === ANIM_STATES.BLOCK),
+    isJumping: Boolean(athlete.isBlockAirborne()),
     jumpElevation: athlete.getTotalJumpElevation(),
     strikeHeight:
       typeof athlete.getAttackStrikeHeight === 'function'
@@ -225,7 +234,7 @@ function buildActorsSnapshot() {
         : 1.35 + athlete.getTotalJumpElevation() * 2.55,
     stats: athlete.stats,
   });
-
+  
   return {
     player: {
       tekong: extract(playerTeam.getAthlete('tekong')),
@@ -300,6 +309,8 @@ function startTourMatch({ stage, lineupCharacters }) {
   localState.queuedServeReceive = null;
   localState.queuedAttackReceive = null;
   localState.lastScoringAttackType = null;
+  localState.attackRecoveryTimer = 0;
+  localState.attackRecoveryRole = null;
 
   hud.hideMatchResult();
   const rules = stage.isSurvival
@@ -655,6 +666,9 @@ function handlePlayerReceiveButton() {
   }
 
   const active = playerTeam.getActiveAthlete();
+  if (localState.attackRecoveryTimer > 0 && active.role === localState.attackRecoveryRole) {
+  return;
+}
 
   // 自陣1タッチ目以外は空振りモーションのみ
   if (snap.rallyTouchTeam !== 'player' || snap.touchCount !== 0) {
@@ -728,12 +742,16 @@ function handlePlayerBlockButton() {
   if (snap.state !== MATCH_STATES.RALLY) return;
 
   const active = playerTeam.getActiveAthlete();
+  if (localState.attackRecoveryTimer > 0 && active.role === localState.attackRecoveryRole) {
+  return;
+}
+  if (active.isBlockBusy()) return;
   if (Math.abs(active.position.z) >= PHYSICS.BLOCK_ZONE_Z) {
     soundFX.playUiTap('error');
     hud.showCallout('NET ZONE ONLY', 'ネット際 (Z < 1.3m) でブロック可能', '#94a3b8', 850);
     return;
   }
-
+  
   matchEngine.dispatchAction(
     { type: 'BLOCK_JUMP', team: 'player', role: active.role },
     buildActorsSnapshot()
@@ -780,6 +798,8 @@ function handleMatchEvent(ev) {
       localState.queuedServeReceive = null;
       localState.queuedAttackReceive = null;
       localState.lastScoringAttackType = null;
+      localState.attackRecoveryTimer = 0;
+      localState.attackRecoveryRole = null;
 
       // 両チーム6人を正規サーブフォーメーションへ配置
       for (const role of ['tekong', 'feeder', 'killer']) {
@@ -1079,6 +1099,10 @@ function handleMatchEvent(ev) {
         hud.showCallout('WHIFF!', msg, '#f87171', 750);
       }
       break;
+      if (ev.team === 'player') {
+      localState.attackRecoveryTimer = ATTACK_RECOVERY.WHIFFED;
+      localState.attackRecoveryRole = ev.role || 'killer';
+      }
     }
 
     case 'ATTACK_LAUNCHED': {
@@ -1133,6 +1157,8 @@ function handleMatchEvent(ev) {
       if (ev.team === 'player') {
         inputAdapter.setGestureMode('idle');
         hud.setMode('defense');
+        localState.attackRecoveryTimer = ATTACK_RECOVERY.LAUNCHED;
+        localState.attackRecoveryRole = ev.role || 'killer';
         hud.setStatus(`ATTACK: ${ev.attackType.toUpperCase()}`, 'killer');
         if (ev.timingGrade === 'PERFECT') {
           hud.showCallout(
@@ -1157,7 +1183,7 @@ function handleMatchEvent(ev) {
         ev.team === 'player' ? playerTeam.getAthlete(ev.role) : opponentTeam[ev.role];
       if (actor) {
         actor.yaw = ev.team === 'player' ? Math.PI : 0;
-        actor.triggerAction(ANIM_STATES.BLOCK, 0.74 * ANIM_DURATION_SCALE, 0, 0);
+        actor.triggerAction(ANIM_STATES.BLOCK, 1.38 * ANIM_DURATION_SCALE, 0, 0);
       }
       if (isLiveMatch) {
         soundFX.playJump(0.82);
@@ -1274,6 +1300,8 @@ function handleMatchEvent(ev) {
       signatureVfx.clearAllFlightEffects(); // ← 追加（各caseの先頭に1行）
       localState.queuedServeReceive = null;
       localState.queuedAttackReceive = null;
+      localState.attackRecoveryTimer = 0;
+      localState.attackRecoveryRole = null;
       inputAdapter.setGestureMode('idle');
       hud.updateScoreboard(ev.snapshot);
       hud.setMode('idle');
@@ -1525,7 +1553,7 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
     const distSpot = snap.tossTarget
       ? Math.hypot(killer.position.x - snap.tossTarget.x, killer.position.z - snap.tossTarget.z)
       : distBall;
-    const inReach = Math.min(distBall, distSpot) <= REACH.ATTACK;
+    const inReach = Math.min(distBall, distSpot) <= REACH.ATTACK && !killer.isBlockBusy();
 
     const isAirborne = Boolean(snap.pendingJump && snap.pendingJump.team === 'player');
     const jumpProgress = isAirborne
@@ -1652,6 +1680,14 @@ function animate() {
   }
 
   if (simDt > 0) {
+
+    if (localState.attackRecoveryTimer > 0) {
+      localState.attackRecoveryTimer = Math.max(0, localState.attackRecoveryTimer - simDt);
+      if (localState.attackRecoveryTimer <= 0) {
+        localState.attackRecoveryRole = null;
+      }
+    }
+
     const actorsSnapshot = buildActorsSnapshot();
 
     // 1. 試合エンジン更新
@@ -1710,9 +1746,13 @@ function animate() {
     const isServeLocked =
       (snap.state === MATCH_STATES.SERVE_WAIT || snap.state === MATCH_STATES.SERVE_TOSS) &&
       snap.servingTeam === 'player';
+    const isAttackRecoveryLocked =
+      localState.attackRecoveryTimer > 0 &&
+      playerTeam.activeRole === localState.attackRecoveryRole;
     const isAttackLocked = Boolean(
       (snap.pendingAttack && snap.pendingAttack.team === 'player') ||
-        (snap.pendingJump && snap.pendingJump.team === 'player')
+        (snap.pendingJump && snap.pendingJump.team === 'player') ||
+        isAttackRecoveryLocked
     );
     const moveVec =
       isServeLocked || isAttackLocked
