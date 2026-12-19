@@ -23,52 +23,84 @@ const container = document.getElementById('app');
 // モーション尺の全体倍率（0.5倍速にしたい場合は 2.0、標準は 1.0）
 const ANIM_DURATION_SCALE = 1.0;
 
-// 0. Web Audio API 音響合成システム初期化（初回タップで自動アンロック＆UIタップ自動連携）
+// 0. Web Audio API 音響合成システム＆超軽量BGM初期化
 const soundFX = new SoundFX();
 soundFX.attachGlobalUiListeners();
 window.soundFX = soundFX;
 
-function mountAudioToggleButton() {
-  if (document.getElementById('st-audio-toggle-btn')) return;
-  const btn = document.createElement('button');
-  btn.id = 'st-audio-toggle-btn';
-  btn.type = 'button';
-  btn.title = '効果音 ON / OFF';
-  Object.assign(btn.style, {
+const bgmManager = new BgmManager();
+window.bgmManager = bgmManager;
+
+function mountAudioToggleButtons() {
+  if (document.getElementById('st-audio-toggle-bar')) return;
+
+  const bar = document.createElement('div');
+  bar.id = 'st-audio-toggle-bar';
+  Object.assign(bar.style, {
     position: 'fixed',
     top: 'max(10px, env(safe-area-inset-top))',
     right: 'max(12px, env(safe-area-inset-right))',
     zIndex: '3600',
-    padding: '6px 11px',
-    background: 'rgba(9, 11, 14, 0.82)',
-    border: '1px solid rgba(244, 243, 238, 0.28)',
-    borderLeft: '3px solid #E8B931',
-    color: '#F4F3EE',
-    fontFamily: "'Barlow Condensed', 'Arial Narrow', sans-serif",
-    fontSize: '12px',
-    fontWeight: '800',
-    letterSpacing: '0.12em',
-    cursor: 'pointer',
-    userSelect: 'none',
-    WebkitUserSelect: 'none',
+    display: 'flex',
+    gap: '6px',
   });
 
-  const syncLabel = () => {
-    const muted = soundFX.isMuted();
-    btn.textContent = muted ? 'SFX OFF' : 'SFX ON';
-    btn.style.borderLeftColor = muted ? '#939AA8' : '#C6F91F';
-    btn.style.color = muted ? '#939AA8' : '#F4F3EE';
+  const makeToggleBtn = (id, title) => {
+    const btn = document.createElement('button');
+    btn.id = id;
+    btn.type = 'button';
+    btn.title = title;
+    Object.assign(btn.style, {
+      padding: '6px 11px',
+      background: 'rgba(9, 11, 14, 0.82)',
+      border: '1px solid rgba(244, 243, 238, 0.28)',
+      borderLeft: '3px solid #E8B931',
+      color: '#F4F3EE',
+      fontFamily: "'Barlow Condensed', 'Arial Narrow', sans-serif",
+      fontSize: '12px',
+      fontWeight: '800',
+      letterSpacing: '0.12em',
+      cursor: 'pointer',
+      userSelect: 'none',
+      WebkitUserSelect: 'none',
+    });
+    return btn;
   };
-  syncLabel();
 
-  btn.addEventListener('click', () => {
-    soundFX.toggleMute();
-    syncLabel();
+  // BGM ON/OFF（完全シャットアウト切替）
+  const bgmBtn = makeToggleBtn('st-bgm-toggle-btn', 'BGM ON / OFF（OFFで完全停止・省電力）');
+  const syncBgmLabel = () => {
+    const muted = bgmManager.isMuted();
+    bgmBtn.textContent = muted ? 'BGM OFF' : 'BGM ON';
+    bgmBtn.style.borderLeftColor = muted ? '#939AA8' : '#38BDF8';
+    bgmBtn.style.color = muted ? '#939AA8' : '#F4F3EE';
+  };
+  syncBgmLabel();
+  bgmBtn.addEventListener('click', () => {
+    bgmManager.toggleMute();
+    syncBgmLabel();
   });
-  document.body.appendChild(btn);
+
+  // SFX ON/OFF
+  const sfxBtn = makeToggleBtn('st-audio-toggle-btn', '効果音 ON / OFF');
+  const syncSfxLabel = () => {
+    const muted = soundFX.isMuted();
+    sfxBtn.textContent = muted ? 'SFX OFF' : 'SFX ON';
+    sfxBtn.style.borderLeftColor = muted ? '#939AA8' : '#C6F91F';
+    sfxBtn.style.color = muted ? '#939AA8' : '#F4F3EE';
+  };
+  syncSfxLabel();
+  sfxBtn.addEventListener('click', () => {
+    soundFX.toggleMute();
+    syncSfxLabel();
+  });
+
+  bar.appendChild(bgmBtn);
+  bar.appendChild(sfxBtn);
+  document.body.appendChild(bar);
 }
 
-mountAudioToggleButton();
+mountAudioToggleButtons();
 
 // 1. シーン・体育館コート・TPSカメラ・ボール描画・入力初期化
 const sceneManager = new SceneManager(container);
@@ -84,7 +116,7 @@ const ballRenderer = new BallRenderer(sceneManager.scene, sceneManager.renderer)
 const signatureVfx = new SignatureVfx(sceneManager.scene, {
   isMuted: () => soundFX.isMuted(),
 }); // ← 追加
-const bgmManager = new BgmManager();
+
 bgmManager.play('menu');
 
 // 2. 自陣3人チーム（tekong, feeder, killer）を構築
@@ -1421,7 +1453,7 @@ function handleMatchEvent(ev) {
 
     case 'NET_HIT': {
       if (ev.netType === 'net_fault') {
-        signatureVfx.clearAllFlightEffects(); // ← 追加
+        signatureVfx.clearAllFlightEffects();
       }
       if (isLiveMatch) {
         soundFX.playNetHit(ev.netType);
@@ -1434,6 +1466,14 @@ function handleMatchEvent(ev) {
       if (ev.netType === 'net_cord') {
         ballRenderer.clearTrail();
         ballRenderer.showLandingRingParts();
+        const target = ev.trajectory?.target;
+        if (target && target.z > 0) {
+          const assigned = playerTeam.autoSelectForTouch(0, target);
+          tpsCamera.setMode('follow');
+          inputAdapter.setGestureMode('idle');
+          hud.setMode('defense');
+          hud.setStatus('NET CORD!', assigned.role);
+        }
       }
       break;
     }
@@ -1491,17 +1531,36 @@ function handleMatchEvent(ev) {
         sceneManager.triggerCameraShake(0.23, 0.22);
       }
 
-      // ブロックが自陣に残った場合は1タッチ消費済み → 自陣2タッチ目（トス）へ即座に切替
-      // ブロックが自陣に残った場合は1タッチ消費済み → 自陣2タッチ目（トス）へ即座に切替
-      if (
-        (ev.outcome === 'one_touch' || ev.outcome === 'blast_through') &&
-        ev.blockingTeam === 'player'
-      ) {
+      const snapAfterBlock = ev.snapshot || matchEngine.getSnapshot();
+      hud.updateScoreboard(snapAfterBlock);
+
+      // ボールが自陣側へ落ちるブロック跳ね返りをすべて拾う
+      const target = ev.trajectory?.target;
+      const isPlayerSideRebound =
+        snapAfterBlock?.rallyTouchTeam === 'player' ||
+        (target && target.z > 0) ||
+        ((ev.outcome === 'one_touch' || ev.outcome === 'blast_through') &&
+          ev.blockingTeam === 'player');
+
+      if (isPlayerSideRebound) {
         localState.pendingPlayerToss = null;
-        playerTeam.autoSelectForTouch(1, ev.trajectory.target);
-        inputAdapter.setGestureMode('toss');
-        hud.setMode('toss');
-        hud.setStatus('BLOCK 1st → 2nd TOSS', 'feeder');
+        if (snapAfterBlock?.touchCount === 1) {
+          // 1タッチ消費済み → 確実にトサー(feeder)へ切替
+          playerTeam.setActiveRole('feeder');
+          tpsCamera.setMode('follow');
+          inputAdapter.setGestureMode('toss');
+          hud.setMode('toss');
+          hud.setStatus('BLOCK 1st → 2nd TOSS', 'feeder');
+        } else {
+          // 1タッチ目レシーブ扱い → 落下点に最も近い選手（トサー付近なら feeder）へ切替
+          const assigned = target
+            ? playerTeam.autoSelectForTouch(0, target)
+            : playerTeam.autoSelectForTouch(1);
+          tpsCamera.setMode('follow');
+          inputAdapter.setGestureMode('idle');
+          hud.setMode('defense');
+          hud.setStatus('BLOCK REBOUND!', assigned.role);
+        }
       }
       break;
     }

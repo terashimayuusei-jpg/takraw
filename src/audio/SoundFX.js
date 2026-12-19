@@ -707,22 +707,22 @@ export class SoundFX {
     const now = this.ctx.currentTime;
 
     if (pattern === 'serve_ready') {
-      this._scheduleWhistleBlast(now, 0.13, 3020, 0.36);
+      this._scheduleWhistleBlast(now, 0.12, 2600, 0.12);
       return;
     }
     if (pattern === 'point') {
-      this._scheduleWhistleBlast(now + 0.05, 0.34, 2960, 0.46);
+      this._scheduleWhistleBlast(now + 0.05, 0.28, 2560, 0.15);
       return;
     }
     if (pattern === 'set_end') {
-      this._scheduleWhistleBlast(now + 0.04, 0.16, 2980, 0.46);
-      this._scheduleWhistleBlast(now + 0.28, 0.48, 3040, 0.5);
+      this._scheduleWhistleBlast(now + 0.04, 0.14, 2580, 0.15);
+      this._scheduleWhistleBlast(now + 0.25, 0.4, 2640, 0.16);
       return;
     }
     if (pattern === 'match_end') {
-      this._scheduleWhistleBlast(now + 0.04, 0.14, 2960, 0.48);
-      this._scheduleWhistleBlast(now + 0.24, 0.14, 2980, 0.48);
-      this._scheduleWhistleBlast(now + 0.46, 0.68, 3060, 0.52);
+      this._scheduleWhistleBlast(now + 0.04, 0.13, 2560, 0.15);
+      this._scheduleWhistleBlast(now + 0.22, 0.13, 2580, 0.15);
+      this._scheduleWhistleBlast(now + 0.42, 0.56, 2660, 0.17);
     }
   }
 
@@ -732,12 +732,12 @@ export class SoundFX {
 
     const bus = ctx.createGain();
     bus.gain.setValueAtTime(0.0001, startTime);
-    bus.gain.linearRampToValueAtTime(volume, startTime + 0.018);
-    bus.gain.setValueAtTime(volume * 0.94, Math.max(startTime + 0.025, endTime - 0.045));
+    bus.gain.linearRampToValueAtTime(volume, startTime + 0.024);
+    bus.gain.setValueAtTime(volume * 0.9, Math.max(startTime + 0.03, endTime - 0.045));
     bus.gain.exponentialRampToValueAtTime(0.0008, endTime + 0.03);
-    this._connectOutput(bus, 0.5);
+    this._connectOutput(bus, 0.28);
 
-    // 主トーン + 近接倍音（審判ホイッスル特有の鋭い唸り）
+    // 主トーン + 近接倍音（審判ホイッスル特有の唸り）
     const osc1 = ctx.createOscillator();
     osc1.type = 'sine';
     osc1.frequency.setValueAtTime(baseFreq * 0.96, startTime);
@@ -753,7 +753,7 @@ export class SoundFX {
     trillLfo.frequency.value = 36;
 
     const trillDepth = ctx.createGain();
-    trillDepth.gain.value = 78;
+    trillDepth.gain.value = 64;
     trillLfo.connect(trillDepth);
     trillDepth.connect(osc1.frequency);
     trillDepth.connect(osc2.frequency);
@@ -762,7 +762,7 @@ export class SoundFX {
     const amGain = ctx.createGain();
     amGain.gain.value = 0.85;
     const amDepth = ctx.createGain();
-    amDepth.gain.value = 0.16;
+    amDepth.gain.value = 0.14;
     trillLfo.connect(amDepth);
     amDepth.connect(amGain.gain);
 
@@ -771,13 +771,13 @@ export class SoundFX {
     breath.buffer = this.noiseBuffer;
     const breathFilter = ctx.createBiquadFilter();
     breathFilter.type = 'bandpass';
-    breathFilter.frequency.value = baseFreq * 1.1;
+    breathFilter.frequency.value = baseFreq * 1.05;
     breathFilter.Q.value = 5.0;
     const breathGain = ctx.createGain();
-    breathGain.gain.value = 0.22;
+    breathGain.gain.value = 0.16;
 
     const osc2Gain = ctx.createGain();
-    osc2Gain.gain.value = 0.35;
+    osc2Gain.gain.value = 0.24;
 
     osc1.connect(amGain);
     osc2.connect(osc2Gain);

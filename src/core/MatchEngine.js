@@ -461,6 +461,14 @@ export class MatchEngine {
               this.rallyTouchTeam = defendingTeam;
               this.touchCount = 1;
               this.lastShotTag = 'BLAST_THROUGH';
+            } else {
+              const landsOnDefendingSide =
+                (defendingTeam === 'player' && this.trajectory.target.z > 0) ||
+                (defendingTeam === 'opponent' && this.trajectory.target.z < 0);
+              this.lastTouchTeam = defendingTeam;
+              this.rallyTouchTeam = landsOnDefendingSide ? defendingTeam : attackingTeam;
+              this.touchCount = landsOnDefendingSide ? 1 : 0;
+              this.lastShotTag = 'POINT';
             }
 
             this._emit({

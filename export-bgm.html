@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ja">
+<head><meta charset="utf-8"><title>BGM Exporter</title></head>
+<body style="font-family:sans-serif;padding:24px;background:#0f172a;color:#f8fafc;">
+  <h2>BGM 8曲 シームレス書き出しツール</h2>
+  <button id="run" style="padding:12px 24px;font-size:16px;cursor:pointer;">全8曲をWAV書き出し</button>
+  <pre id="log" style="margin-top:16px;line-height:1.6;"></pre>
+
+  <script type="module">
+    import { BgmManager } from './src/audio/BgmManager.js';
+
+    const logEl = document.getElementById('log');
+    const log = (msg) => { logEl.textContent += msg + '\n'; };
+
+    const FILE_NAMES = {
+      menu: 'menu',
+      stage_1_local: 'local',
+      stage_2_japan: 'japan',
+      stage_3_indonesia: 'indonesia',
+      stage_4_korea: 'korea',
+      stage_5_malaysia: 'malaysia',
+      stage_6_thailand: 'thailand',
+      stage_7_alien: 'space',
+    };
+
+    function encodeWav(audioBuffer, startSample, lengthSamples) {
+      const numCh = audioBuffer.numberOfChannels;
+      const sampleRate = audioBuffer.sampleRate;
+      const bytesPerSample = 2;
+      const dataSize = lengthSamples * numCh * bytesPerSample;
+      const buf = new ArrayBuffer(44 + dataSize);
+      const view = new DataView(buf);
+
+      const writeStr = (off, s) => {
+        for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+      };
+      writeStr(0, 'RIFF');
+      view.setUint32(4, 36 + dataSize, true);
+      writeStr(8, 'WAVE');
+      writeStr(12, 'fmt ');
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, numCh, true);
+      view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * numCh * bytesPerSample, true);
+      view.setUint16(32, numCh * bytesPerSample, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, 'data');
+      view.setUint32(40, dataSize, true);
+
+      const channels = Array.from({ length: numCh }, (_, c) => audioBuffer.getChannelData(c));
+      let offset = 44;
+      for (let i = 0; i < lengthSamples; i++) {
+        for (let c = 0; c < numCh; c++) {
+          const s = Math.max(-1, Math.min(1, channels[c][startSample + i] || 0));
+          view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+          offset += 2;
+        }
+      }
+      return new Blob([buf], { type: 'audio/wav' });
+    }
+
+    async function renderTrack(key) {
+      const sampleRate = 44100;
+      const bgm = new BgmManager();
+      const track = bgm._tracks[key];
+      const stepDur = 60 / track.bpm / 4;
+      const loopSteps = 64;
+      const loopDur = stepDur * loopSteps;
+      const totalDur = loopDur * 2 + 0.5;
+
+      const offline = new OfflineAudioContext(2, Math.ceil(totalDur * sampleRate), sampleRate);
+      bgm.ctx = offline;
+
+      const comp = offline.createDynamicsCompressor();
+      comp.threshold.value = -16;
+      comp.knee.value = 18;
+      comp.ratio.value = 3.5;
+      comp.attack.value = 0.01;
+      comp.release.value = 0.18;
+
+      const master = offline.createGain();
+      master.gain.value = 0.85; // 書き出し時は高音質のため大きめに出力
+      comp.connect(master);
+      master.connect(offline.destination);
+      bgm._busInput = comp;
+      bgm.masterGain = master;
+
+      bgm.delayNode = offline.createDelay(1.0);
+      bgm.delayNode.delayTime.value = Math.min(0.95, stepDur * 3);
+      bgm.delayFeedback = offline.createGain();
+      bgm.delayFeedback.gain.value = 0.24;
+      const delayFilter = offline.createBiquadFilter();
+      delayFilter.type = 'lowpass';
+      delayFilter.frequency.value = 2400;
+      bgm.delayWet = offline.createGain();
+      bgm.delayWet.gain.value = track.delayWet ?? 0.18;
+
+      bgm.delayNode.connect(delayFilter);
+      delayFilter.connect(bgm.delayFeedback);
+      bgm.delayFeedback.connect(bgm.delayNode);
+      delayFilter.connect(bgm.delayWet);
+      bgm.delayWet.connect(comp);
+
+      const nBuf = offline.createBuffer(1, sampleRate * 0.5, sampleRate);
+      const nData = nBuf.getChannelData(0);
+      for (let i = 0; i < nData.length; i++) nData[i] = Math.random() * 2 - 1;
+      bgm.noiseBuffer = nBuf;
+
+      // 2周分スケジュールし、残響が乗った2周目を切り出す
+      for (let i = 0; i < loopSteps * 2; i++) {
+        bgm._scheduleStep(track, i % 64, i * stepDur, stepDur);
+      }
+
+      const rendered = await offline.startRendering();
+      const startSample = Math.round(loopDur * sampleRate);
+      const lengthSamples = Math.round(loopDur * sampleRate);
+      return encodeWav(rendered, startSample, lengthSamples);
+    }
+
+    document.getElementById('run').addEventListener('click', async () => {
+      for (const [key, name] of Object.entries(FILE_NAMES)) {
+        log(`レンダリング中: ${name}.wav ...`);
+        const blob = await renderTrack(key);
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `${name}.wav`;
+        a.click();
+        await new Promise((r) => setTimeout(r, 400));
+        URL.revokeObjectURL(a.href);
+      }
+      log('完了！すべてMP3へ変換して ./assets/bgm/ に配置してください。');
+    });
+  </script>
+</body>
+</html>
