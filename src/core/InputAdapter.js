@@ -553,41 +553,54 @@ export class InputAdapter {
     const dx = this.swipeState.currX - this.swipeState.startX;
     const dy = this.swipeState.currY - this.swipeState.startY;
     const upDist = -dy;
+    const downDist = dy;
 
-    if (upDist < this.swipeState.minUpDist) {
+    const isFeint = downDist >= this.swipeState.minUpDist;
+    const isNormal = upDist >= this.swipeState.minUpDist;
+    if (!isNormal && !isFeint) {
       return null;
     }
 
+    const activeDist = isFeint ? downDist : upDist;
     const elapsedMs = Math.max(performance.now() - this.swipeState.startTime, 35);
-    const speedPxPerMs = upDist / elapsedMs;
+    const speedPxPerMs = activeDist / elapsedMs;
 
     const minDistPx = Math.max(36, window.innerHeight * 0.08);
     const maxDistPx = Math.max(150, window.innerHeight * 0.34);
-    const distRatio = Math.min(Math.max((upDist - minDistPx) / (maxDistPx - minDistPx), 0), 1);
+    const distRatio = Math.min(Math.max((activeDist - minDistPx) / (maxDistPx - minDistPx), 0), 1);
     const speedRatio = Math.min(Math.max((speedPxPerMs - 0.25) / 1.35, 0), 1);
 
-    // 距離60% + 勢い40% でサーブ威力を決定
-    const powerRatio = Math.min(Math.max(0.5 + (distRatio * 0.6 + speedRatio * 0.4) * 0.5, 0.5), 1.0);
+    // フェイント時は下に引くほど「より手前（短く）」落とす強さ（0.0〜1.0）
+    const powerRatio = isFeint
+      ? Math.min(Math.max(distRatio * 0.75 + speedRatio * 0.25, 0), 1)
+      : Math.min(Math.max(0.5 + (distRatio * 0.6 + speedRatio * 0.4) * 0.5, 0.5), 1.0);
 
     const maxHorizPx = Math.min(Math.max(window.innerWidth * 0.18, 100), 185);
     const aimX = Math.min(Math.max(dx / maxHorizPx, -1), 1);
 
     const courseLabel = aimX < -0.28 ? 'LEFT' : aimX > 0.28 ? 'RIGHT' : 'CENTER';
-    const powerLabel =
-      powerRatio >= 0.86 ? 'MAX HORSE SERVE' : powerRatio >= 0.68 ? 'DRIVE SERVE' : 'CONTROL SERVE';
+    const typeLabel = isFeint
+      ? powerRatio >= 0.78
+        ? 'ULTRA DROP (RISK!)'
+        : 'FEINT DROP SERVE'
+      : powerRatio >= 0.86
+        ? 'MAX HORSE SERVE'
+        : powerRatio >= 0.68
+          ? 'DRIVE SERVE'
+          : 'CONTROL SERVE';
 
     return {
       kind: 'serve',
+      isFeint,
       aimX,
       powerRatio,
       courseLabel,
-      typeLabel: powerLabel,
-      heightRatio: (powerRatio - 0.5) / 0.5,
-      upDist,
+      typeLabel,
+      heightRatio: isFeint ? powerRatio : (powerRatio - 0.5) / 0.5,
+      upDist: activeDist,
       speedPxPerMs,
     };
   }
-
   /**
    * 2タッチ目トス用・上スワイプ解析
    * - 小・速 ＝ 低いクイックトス（滞空 0.75s, 最高点目安 ~2.3m）

@@ -23,6 +23,7 @@ export const AI_PRESETS = Object.freeze({
     servePowerRange: [0.55, 0.78],
     serveAimSkill: 0.3,
     serveWaitDelay: 1.05,
+    feintServeRate: 0.18, // 0.0〜1.0（0.18 = 18%の確率でフェイントサーブ）
   },
   standard: {
     name: 'STANDARD',
@@ -40,6 +41,7 @@ export const AI_PRESETS = Object.freeze({
     servePowerRange: [0.7, 0.92],
     serveAimSkill: 0.65,
     serveWaitDelay: 0.85,
+    feintServeRate: 0.22, // ← 追加
   },
   ace: {
     name: 'ACE (THAILAND PRO)',
@@ -57,6 +59,7 @@ export const AI_PRESETS = Object.freeze({
     servePowerRange: [0.82, 1.0],
     serveAimSkill: 0.88,
     serveWaitDelay: 0.72,
+    feintServeRate: 0.28, // ← 追加
   },
 });
 
@@ -261,6 +264,7 @@ export class CpuBrain {
             team: this.teamSide,
             aimX: servePlan.aimX,
             powerRatio: servePlan.powerRatio,
+            isFeint: servePlan.isFeint, // ← この1行を追加
           },
           actorsSnapshot
         );
@@ -328,14 +332,18 @@ export class CpuBrain {
     const enemyActors = actorsSnapshot?.[this.enemySide];
     const skill = this.profile.serveAimSkill;
 
+    // フェイントサーブ判定
+    const feintRate = this.profile.feintServeRate ?? 0.15;
+    const isFeint = Math.random() < feintRate;
+
     // 左・中央・右の3コースから選択（前回と同じコースが連続しにくいようにする）
     const lanes = [-0.82, 0.0, 0.82];
     const candidates = lanes.filter((l) => l !== this._lastServeLane);
     let baseLane = candidates[Math.floor(Math.random() * candidates.length)];
 
-    // 高難易度ほど、一定確率で空きスペース狙いを混ぜる
-    if (Math.random() < skill * 0.45) {
-      const openX = this._findBestOpenLaneX(enemyActors, 'deep');
+    // 高難易度ほど、一定確率で空きスペース狙いを混ぜる（フェイント時は前衛の空きを狙う）
+    if (Math.random() < skill * (isFeint ? 0.65 : 0.45)) {
+      const openX = this._findBestOpenLaneX(enemyActors, isFeint ? 'front' : 'deep');
       baseLane = THREE.MathUtils.clamp(openX / 2.5, -0.88, 0.88);
     }
 
@@ -343,9 +351,21 @@ export class CpuBrain {
     const jitter = THREE.MathUtils.randFloat(-0.22, 0.22) * (1.15 - skill * 0.6);
     const aimX = THREE.MathUtils.clamp(baseLane + jitter, -0.92, 0.92);
 
-    const [pMin, pMax] = this.profile.servePowerRange;
-    const powerRatio = THREE.MathUtils.randFloat(pMin, pMax);
-    return { aimX, powerRatio };
+    let powerRatio;
+    if (isFeint) {
+      // 強いCPUほどネット際ギリギリ（0.55〜0.82）を狙う。低難易度やミス率次第で引きすぎ自滅も発生
+      const minDrop = 0.22 + skill * 0.3;
+      const maxDrop = 0.68 + skill * 0.15;
+      const isOverPullMiss = Math.random() < (this.profile.attackErrorRate ?? 0.06) * 1.2;
+      powerRatio = isOverPullMiss
+        ? THREE.MathUtils.randFloat(0.88, 0.97)
+        : THREE.MathUtils.randFloat(minDrop, maxDrop);
+    } else {
+      const [pMin, pMax] = this.profile.servePowerRange;
+      powerRatio = THREE.MathUtils.randFloat(pMin, pMax);
+    }
+
+    return { aimX, powerRatio, isFeint };
   }
 
   /* ========================================================================

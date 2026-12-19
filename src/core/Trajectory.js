@@ -182,6 +182,12 @@ export function getAttackAvailability(ballHeight, attackerStats = null) {
 
 /**
  * FLX（トス精度）を反映した2タッチ目トス軌道生成
+ * 
+
+ */
+
+/**
+ * FLX（トス精度）を反映した2タッチ目トス軌道生成
  */
 export function createTossTrajectory(origin, tossData, feederStats = null, sideSign = 1) {
   const flxNorm = normStat(feederStats, 'FLX', 65);
@@ -216,6 +222,7 @@ export function createTossTrajectory(origin, tossData, feederStats = null, sideS
 }
 
 export function createServeTrajectory(origin, options = {}) {
+  console.log('SERVE_CHECK', { isFeint: options.isFeint, powerRatio: options.powerRatio });
   const {
     aimX = 0,
     powerRatio = 0.82,
@@ -233,20 +240,65 @@ export function createServeTrajectory(origin, options = {}) {
   const clampedPower = clamp(powerRatio, 0.45, 1);
   const clampedTiming = clamp(timingQuality, 0.45, 1.0);
 
-  // ▼ 肌感調整ポイント1：コース幅（aimX = ±1.0 でサイドラインを少し越える設計）
-  // FLXが低い or タイミングが悪いとブレが増えてラインを割りやすい
-  const aimSpread = (1 - flxNorm * 0.55) * (1.1 - clampedTiming) * 0.55;
+  // ▼ 下フリック：フェイント（ドロップ）サーブ
+  // ▼ 下フリック：フェイント（ドロップ）サーブ
+  // ▼ 下フリック：フェイント（ドロップ）サーブ
+  if (options.isFeint) {
+    const dropStrength = clamp(powerRatio, 0, 1); // 下に引くほどネット際へ短く落とす
+    const targetX = clamp(
+      clampedAim * (COURT.HALF_WIDTH - 0.3),
+      -(COURT.HALF_WIDTH + 0.35),
+      COURT.HALF_WIDTH + 0.35
+    );
+
+    // 軽く下スワイプで約3.1m、強めで約1.5mに着弾
+    const rawDepth = clamp(3.15 - dropStrength * 1.65, 1.45, 3.2);
+    const targetZ = sideSign * rawDepth;
+
+    // 通常はネット上 +1.10〜1.55m のふわっとした山なり（反応できる滞空時間を確保）
+    // 引きすぎ（PERFECT: 92%超 / GOOD: 87%超 / NORMAL: 82%超）の時だけ低く落ちてネットのリスクが出る
+    const clearY = NET.HEIGHT + PHYSICS.BALL_RADIUS;
+    const riskThreshold = 0.82 + Math.max(0, clampedTiming - 0.68) * 0.32;
+    const overPull = Math.max(0, dropStrength - riskThreshold);
+    const desiredNetY =
+      overPull > 0
+        ? clearY + 0.08 - overPull * 4.2
+        : clearY + 1.55 - dropStrength * 0.45;
+
+    // 狙ったネット通過高さになるよう滞空時間を物理逆算
+    const z0 = Math.max(0.5, Math.abs(origin.z));
+    const z1 = rawDepth;
+    const alpha = z0 / (z0 + z1);
+    const oneMinusAlpha = 1 - alpha;
+    const riseNeeded = Math.max(0.12, desiredNetY - origin.y * oneMinusAlpha);
+    const calcFlightTime = Math.sqrt(
+      (2 * riseNeeded) / Math.max(0.1, PHYSICS.GRAVITY * alpha * oneMinusAlpha)
+    );
+    const flightTime = clamp(calcFlightTime, 0.75, 1.72);
+
+    return createTrajectory(origin, { x: targetX, y: 0, z: targetZ }, flightTime, {
+      shotType: 'FEINT_SERVE',
+      power: 40,
+      extraGravity: 0,
+      curveAccelX: 0,
+    });
+  }
+
+  // ▼ コース幅：通常はサイドライン内ギリギリに収まり、低FLX＋タイミングずれ時のみサイドアウトの危険が出る
+  const aimSpread = (1 - flxNorm * 0.65) * (1.05 - clampedTiming) * 0.5;
   const aimNoise = (Math.random() * 2 - 1) * aimSpread;
-  const maxWidth = COURT.HALF_WIDTH + 0.38; // ギリギリ攻めるとサイドアウトになる幅
-  const targetX = clamp(clampedAim * maxWidth + aimNoise, -(COURT.HALF_WIDTH + 0.9), COURT.HALF_WIDTH + 0.9);
+  const maxWidth = COURT.HALF_WIDTH - 0.14;
+  const targetX = clamp(clampedAim * maxWidth + aimNoise, -(COURT.HALF_WIDTH + 0.65), COURT.HALF_WIDTH + 0.65);
 
-  // ▼ 肌感調整ポイント2：奥行き（powerRatio 0.92以上やタイミングずれでオーバーアウトする）
-  const depthOver = Math.max(0, clampedPower - 0.88) * 5.2; // MAXパワー付近で伸びる
-  const timingOver = (1 - clampedTiming) * 0.95;            // タイミングずれで伸びやすい
-  const rawDepth = 3.35 + clampedPower * 2.95 + powNorm * 0.45 + depthOver + timingOver;
-  const targetZ = sideSign * clamp(rawDepth, 2.8, COURT.HALF_LENGTH + 0.95);
+  // ▼ 奥行き：MAXパワー＆高POWでもタイミングが合えばベースライン際(約6.35m)に収まる
+  //   タイミングが大きくズレたとき（clampedTiming < 0.78）だけオーバーアウトの危険が出る
+  const timingMiss = Math.max(0, 0.78 - clampedTiming);
+  const depthOver = Math.max(0, clampedPower - 0.92) * 1.4;
+  const timingOver = timingMiss * 2.6;
+  const rawDepth = 3.25 + clampedPower * 2.55 + powNorm * 0.42 + depthOver + timingOver;
+  const targetZ = sideSign * clamp(rawDepth, 2.8, COURT.HALF_LENGTH + 0.75);
 
-  // ▼ 肌感調整ポイント3：サーブ球速（滞空時間を短縮して高速化：旧 1.48 / 下限 0.72）
+  // ▼ サーブ球速（滞空時間）
   let flightTime =
     1.12 - (serveSkill * 0.28 + powNorm * 0.08 + clampedPower * 0.24 + (clampedTiming - 0.5) * 0.12);
   flightTime = clamp(flightTime, 0.48, 1.08);
@@ -257,8 +309,6 @@ export function createServeTrajectory(origin, options = {}) {
   const curveDir = Math.abs(clampedAim) > 0.15 ? Math.sign(clampedAim) : Math.random() < 0.5 ? 1 : -1;
   const curveAccelX = curveDir * breakIntensity * (1.45 + clampedPower * 2.2);
 
-  // ▼ ネット越え強制回避ループを削除：
-  // タイミングや打点が低く強すぎると、ちゃんとネットに引っかかる（NET_FAULT / NET_CORD）
   return createTrajectory(origin, { x: targetX, y: 0, z: targetZ }, flightTime, {
     shotType: 'HORSE_SERVE',
     power: Math.round((serverStats?.POW ?? 65) * (0.85 + clampedTiming * 0.2)),
@@ -371,17 +421,19 @@ export function evaluateBlockCollision(trajectory, blocker, attackerStats = null
   const atkJmpNorm = normStat(attackerStats, 'JMP', 68);
 
   const jumpElev = Math.max(0, blocker.jumpElevation || 0);
+  // ジャンプ中のみ高く届く（地上は 1.48m 程度に下げて、飛ばないと止まらないようにする）
   const blockPeakY = blocker.isJumping
-    ? 2.02 + jumpElev * 0.72 + blkJmpNorm * 0.58
-    : 1.78 + blkJmpNorm * 0.14;
+    ? 1.88 + jumpElev * 0.68 + blkJmpNorm * 0.45
+    : 1.48 + blkJmpNorm * 0.1;
 
   const blockHalfWidth = blocker.isJumping
-    ? 0.52 + blkJmpNorm * 0.24 + blkFlxNorm * 0.1
-    : 0.34;
+    ? 0.44 + blkJmpNorm * 0.2 + blkFlxNorm * 0.08
+    : 0.28;
 
   const dx = Math.abs(net.xAtNet - blocker.x);
   const heightMargin = blockPeakY - net.yAtNet;
 
+  // heightMargin < 0.02 に引き締め（最高点より上なら綺麗に抜ける）
   if (dx > blockHalfWidth || heightMargin < -0.1) {
     return {
       collided: false,

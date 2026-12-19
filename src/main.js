@@ -404,6 +404,7 @@ inputAdapter.onServeSwipe = (serveData) => {
         team: 'player',
         aimX: serveData.aimX,
         powerRatio: serveData.powerRatio,
+        isFeint: Boolean(serveData.isFeint), // ← ここを追加
         fromSwipe: true,
       },
       buildActorsSnapshot()
@@ -437,7 +438,8 @@ inputAdapter.onTossSwipe = (tossData) => {
   if (snap.ball) {
     const feeder = playerTeam.getAthlete('feeder');
     const dist = Math.hypot(feeder.position.x - snap.ball.x, feeder.position.z - snap.ball.z);
-    if (snap.ball.remainingTime <= 0.36 && snap.ball.y <= 2.35 && dist <= REACH.TOSS) {
+    // 旧: if (snap.ball.remainingTime <= 0.36 && snap.ball.y <= 2.35 && dist <= REACH.TOSS)
+    if (snap.ball.remainingTime <= 0.36 && snap.ball.y <= 1.5 && dist <= REACH.TOSS) {
       matchEngine.dispatchAction(
         { type: 'TOSS', team: 'player', role: 'feeder', tossData },
         buildActorsSnapshot()
@@ -840,6 +842,7 @@ function handleMatchEvent(ev) {
     case 'SERVE_KICKED': {
       localState.lastScoringAttackType = 'serve';
       localState.queuedServeReceive = null;
+
       if (isLiveMatch) {
         soundFX.playBallHit('serve', 1.0);
       }
@@ -1434,7 +1437,7 @@ function updatePlayerGameplay(dt, snap, actorsSnapshot) {
 
     const feeder = playerTeam.getAthlete('feeder');
     const dist = Math.hypot(feeder.position.x - sample.x, feeder.position.z - sample.z);
-    if (sample.vy < 0 && sample.y <= 1.45 && dist <= REACH.TOSS) {
+    if (sample.vy < 0 && sample.y <= 0.82 && dist <= REACH.TOSS) {
       const tossData = localState.pendingPlayerToss;
       localState.pendingPlayerToss = null;
       matchEngine.dispatchAction(

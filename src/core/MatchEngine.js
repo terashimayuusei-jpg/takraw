@@ -52,7 +52,7 @@ const ATTACK_TIMING = Object.freeze({
   SCISSORS_FOLLOW_TIME: 0.56,        // 蹴り抜き後の見応え・着地尺
   SCISSORS_IMPACT_RATIO: 0.48,       // モーション内のインパクト地点
 
-  ROLLING_IMPACT_TIME: 0.2,          // ローリング：少しタメが必要だが高威力（ロブトス向き）
+  ROLLING_IMPACT_TIME: 0.29,          // ローリング：少しタメが必要だが高威力（ロブトス向き）
   ROLLING_FOLLOW_TIME: 0.68,
   ROLLING_IMPACT_RATIO: 0.52,
 
@@ -616,6 +616,7 @@ export class MatchEngine {
       team: this.servingTeam,
       aimX: command.aimX ?? 0,
       powerRatio: command.powerRatio ?? 0.85,
+      isFeint: Boolean(command.isFeint), // ← ここを追加
       fromSwipe: Boolean(command.fromSwipe),
     };
 
@@ -678,7 +679,10 @@ export class MatchEngine {
     const aimX = Math.max(-1, Math.min(1, command.aimX ?? 0));
     const timingQuality = command.timingQuality ?? 0.82;
     const timingGrade = command.timingGrade || 'GOOD';
-    const powerRatio = Math.max(0.45, Math.min(1, command.powerRatio ?? timingQuality));
+    // フェイント時は 0〜1 のまま渡す（通常サーブのみ下限 0.45）
+const powerRatio = command.isFeint
+  ? Math.max(0, Math.min(1, command.powerRatio ?? 0.5))
+  : Math.max(0.45, Math.min(1, command.powerRatio ?? timingQuality));
 
     const origin = {
       x: sample.x,
@@ -692,6 +696,7 @@ export class MatchEngine {
       timingQuality,
       targetSide: targetTeam,
       serverStats: tekongStats,
+      isFeint: Boolean(command.isFeint), // ← ここを追加
     });
 
     this.state = MATCH_STATES.RALLY;
@@ -836,11 +841,12 @@ export class MatchEngine {
       courseLabel: 'CENTER',
     };
 
-    const origin = {
-      x: sample.x,
-      y: Math.max(0.92, Math.min(sample.y, 1.48)),
-      z: sample.z,
-    };
+    // ボールが足元（0.32m〜0.88m）から蹴り上がるように補正
+const origin = {
+  x: sample.x,
+  y: Math.max(0.32, Math.min(sample.y, 0.88)),
+  z: sample.z,
+};
 
     const feederRole = command.role || 'feeder';
     const feederStats = normalize4Stats(actors?.[team]?.[feederRole]?.stats);
