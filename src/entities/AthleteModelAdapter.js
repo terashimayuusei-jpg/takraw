@@ -146,7 +146,10 @@ export class AthleteModelAdapter {
     const dt = Math.min(Math.max((now - this._lastUpdateMs) * 0.001, 0.001), 0.05);
     this._lastUpdateMs = now;
 
-    const isLoopState = state === ANIM_STATES.IDLE || state === ANIM_STATES.RUN;
+    const isLoopState =
+      state === ANIM_STATES.IDLE ||
+      state === ANIM_STATES.RUN ||
+      state === 'SERVE_RECEIVE_CROUCH';
     const normalizedProgress = isLoopState
       ? ((progress % 1) + 1) % 1
       : THREE.MathUtils.clamp(progress, 0, 1);
@@ -850,6 +853,8 @@ export class AthleteModelAdapter {
         return this._computeBlockPose(progress);
       case ANIM_STATES.SERVE:
         return this._computeServePose(progress);
+      case 'SERVE_RECEIVE_CROUCH':
+        return this._computeServeReceiveCrouchPose(progress * Math.PI * 2);
       case ANIM_STATES.IDLE:
       default:
         return this._computeIdlePose(progress * Math.PI * 2);
@@ -884,6 +889,44 @@ export class AthleteModelAdapter {
       hipR: [hipFlex, -0.06, -0.05],
       kneeR: [kneeFlex, 0, 0],
       ankleR: [ankleComp, 0, 0.04],
+    };
+  }
+
+  _computeServeReceiveCrouchPose(t) {
+    const breath = Math.sin(t);
+    const sway = Math.sin(t * 0.5);
+
+    const hipsPitch = 0.16;
+    const hipX = -1.36;
+    const hipY = 0.25; // つま先・膝の外向き角度（大きいほどガニ股になる）
+    const hipZ = 0.57; // 足の開き幅（hipY に合わせてすねが内股にならないよう外へ開く）
+    const kneeX = 1.34;
+    const ankleX = -0.21; // 靴底を床と水平に保つ
+
+    return {
+      // 腰を深く落とし、わずかに後ろへ引いて四股バランスを取る
+      hipsPos: [sway * 0.006, 0.655 - breath * 0.01, -0.14],
+      hipsRot: [hipsPitch, sway * 0.02, 0],
+      // 上体を前傾させ、顔は正面（相手サーバー）へ真っすぐ向ける
+      spineRot: [0.46 + breath * 0.018, 0, 0],
+      chestRot: [0.18 + breath * 0.015, -sway * 0.02, 0],
+      neckRot: [-0.42 - breath * 0.012, 0, 0],
+      headRot: [-0.36, 0, 0],
+
+      // 開いた両膝の上へ両手を添え、肘を軽く外へ張る
+      shoulderL: [-0.74 + breath * 0.015, -0.08, 0.36],
+      elbowL: [-0.36 - breath * 0.02, 0, -0.24],
+      shoulderR: [-0.74 + breath * 0.015, 0.08, -0.36],
+      elbowR: [-0.36 - breath * 0.02, 0, 0.24],
+
+      // 両脚を外向きに開いた低い四股スタンス
+      hipL: [hipX, hipY, hipZ],
+      kneeL: [kneeX, 0, 0],
+      ankleL: [ankleX, 0, 0],
+
+      hipR: [hipX, -hipY, -hipZ],
+      kneeR: [kneeX, 0, 0],
+      ankleR: [ankleX, 0, 0],
     };
   }
 

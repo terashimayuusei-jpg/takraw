@@ -87,6 +87,7 @@ export class Athlete {
     this.animCycle = Math.random();
     this.action = null;
     this._customJumpElev = 0;
+    this.serveReceiveCrouch = false; // ← 追加
 
     this._syncTransform();
   }
@@ -418,7 +419,8 @@ export class Athlete {
       this.model.setAnimation(ANIM_STATES.RUN, this.animCycle);
     } else {
       this.animCycle = (this.animCycle + dt * 0.45) % 1;
-      this.model.setAnimation(ANIM_STATES.IDLE, this.animCycle);
+      const idleState = this.serveReceiveCrouch ? 'SERVE_RECEIVE_CROUCH' : ANIM_STATES.IDLE;
+      this.model.setAnimation(idleState, this.animCycle);
     }
 
     let desiredYaw = this.teamSide === 'player' ? Math.PI : 0;
