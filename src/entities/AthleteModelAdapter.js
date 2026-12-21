@@ -1,6 +1,167 @@
 import * as THREE from 'three';
 import { ANIM_STATES } from '../config.js';
 
+const _faceTextureCache = new Map();
+
+const _backNameTextureCache = new Map();
+
+function _isLightColor(colorHex) {
+  const c = new THREE.Color(colorHex);
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b > 0.42;
+}
+
+function getBackNameTexture(text, jerseyColorHex, overrideColor = null) {
+  const cleanText = String(text || '').trim();
+  const useDarkFill =
+    overrideColor != null ? !_isLightColor(overrideColor) : _isLightColor(jerseyColorHex);
+  const fill =
+    overrideColor != null
+      ? `#${new THREE.Color(overrideColor).getHexString()}`
+      : useDarkFill
+        ? '#0f172a'
+        : '#f8fafc';
+  const stroke = useDarkFill ? 'rgba(255,255,255,0.45)' : 'rgba(15,23,42,0.58)';
+
+  const cacheKey = `${cleanText}|${fill}|${stroke}`;
+  if (_backNameTextureCache.has(cacheKey)) {
+    return _backNameTextureCache.get(cacheKey);
+  }
+
+  const width = 640;
+  const height = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, width, height);
+
+  let fontSize = 86;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const maxTextWidth = width - 48;
+  while (fontSize > 34) {
+    ctx.font = `900 ${fontSize}px "Arial Black", "Segoe UI", "Helvetica Neue", sans-serif`;
+    if (ctx.measureText(cleanText).width <= maxTextWidth) break;
+    fontSize -= 2;
+  }
+
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = Math.max(4, Math.round(fontSize * 0.1));
+  ctx.strokeStyle = stroke;
+  ctx.strokeText(cleanText, width * 0.5, height * 0.52);
+
+  ctx.fillStyle = fill;
+  ctx.fillText(cleanText, width * 0.5, height * 0.52);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.needsUpdate = true;
+
+  _backNameTextureCache.set(cacheKey, texture);
+  return texture;
+}
+
+/**
+ * 顔画像を読み込み、正方形クロップ＋自然な輪郭フェザーを適用した
+ * CanvasTexture と、鼻の色合わせ用サンプルカラーをキャッシュして返す
+ */
+function loadFaceTexture(url, { feather = true, zoom = 1.0 } = {}) {
+  const safeZoom = THREE.MathUtils.clamp(Number(zoom) || 1.0, 0.5, 2.5);
+  const cacheKey = `${url}|f:${feather ? 1 : 0}|z:${safeZoom.toFixed(2)}`;
+  if (_faceTextureCache.has(cacheKey)) {
+    return _faceTextureCache.get(cacheKey);
+  }
+
+  const promise = new Promise((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      const size = 512;
+      const pad = 2; // ClampToEdge 時の端ピクセル滲み防止
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.clearRect(0, 0, size, size);
+
+      // アスペクト比を保ちつつ中央を正方形にクロップ
+      const minSide = Math.min(img.width, img.height);
+      const cropSize = minSide / safeZoom;
+      const sx = (img.width - cropSize) * 0.5;
+      const sy = (img.height - cropSize) * 0.5;
+      ctx.drawImage(img, sx, sy, cropSize, cropSize, pad, pad, size - pad * 2, size - pad * 2);
+
+      // 鼻エリア（中央やや下）の肌色をサンプリング（立体鼻の馴染ませ用）
+      let noseColor = null;
+      try {
+        const sampleX = Math.floor(size * 0.45);
+        const sampleY = Math.floor(size * 0.5);
+        const sampleW = Math.floor(size * 0.1);
+        const sampleH = Math.floor(size * 0.1);
+        const data = ctx.getImageData(sampleX, sampleY, sampleW, sampleH).data;
+        let r = 0;
+        let g = 0;
+        let b = 0;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (data[i + 3] < 128) continue;
+          r += data[i];
+          g += data[i + 1];
+          b += data[i + 2];
+          count++;
+        }
+        if (count > 0) {
+          noseColor = new THREE.Color(r / count / 255, g / count / 255, b / count / 255);
+        }
+      } catch {
+        // クロスオリジン制限等で読めない場合は元の skinColor を使用
+      }
+
+      // 額・頬・あごの輪郭に沿って肌へ自然に溶け込むフェザーマスク
+      if (feather) {
+        const maskCanvas = document.createElement('canvas');
+        maskCanvas.width = size;
+        maskCanvas.height = size;
+        const mctx = maskCanvas.getContext('2d');
+
+        mctx.filter = 'blur(18px)';
+        mctx.fillStyle = '#ffffff';
+        mctx.beginPath();
+        mctx.moveTo(size * 0.5, size * 0.06);
+        mctx.bezierCurveTo(size * 0.82, size * 0.06, size * 0.9, size * 0.28, size * 0.87, size * 0.56);
+        mctx.bezierCurveTo(size * 0.84, size * 0.8, size * 0.68, size * 0.95, size * 0.5, size * 0.95);
+        mctx.bezierCurveTo(size * 0.32, size * 0.95, size * 0.16, size * 0.8, size * 0.13, size * 0.56);
+        mctx.bezierCurveTo(size * 0.1, size * 0.28, size * 0.18, size * 0.06, size * 0.5, size * 0.06);
+        mctx.closePath();
+        mctx.fill();
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.drawImage(maskCanvas, 0, 0);
+        ctx.restore();
+      }
+
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.needsUpdate = true;
+      resolve({ texture, noseColor });
+    };
+    img.onerror = (err) => {
+      _faceTextureCache.delete(cacheKey);
+      reject(err);
+    };
+    img.src = url;
+  });
+
+  _faceTextureCache.set(cacheKey, promise);
+  return promise;
+}
 /**
  * 7.5頭身のややリアルな人体プロキシ＋GLB差し替え互換アダプター
  *
@@ -20,10 +181,29 @@ export class AthleteModelAdapter {
       sockColor: 0xf1f5f9,
       shoeColor: 0xf8fafc,
       shoeAccentColor: 0xef4444,
-      sunglasses: false, // ← 追加
-      footJet: false,    // ← 追加
+      sunglasses: false,
+      footJet: false,
+      heightCm: 173,
+      build: 1.0,
+      legSupporter: 'none',
+      supporterColor: 0x111827,
+      backName: null,
+      backNameColor: null,
+      faceImage: null,
+      faceScale: 1.0,
+      faceOffsetY: 0.0,
+      faceZoom: 1.0,
+      faceFeather: true,
+      hideNoseWithFace: false,
       ...options,
     };
+
+    const heightCm = THREE.MathUtils.clamp(Number(this.options.heightCm) || 173, 140, 215);
+    this._heightScale = heightCm / 173;
+    this._buildScale = THREE.MathUtils.clamp(Number(this.options.build) || 1.0, 0.75, 1.45);
+    this._hipHalfW = 0.102 * (1 + (this._buildScale - 1) * 0.65);
+
+    this._disposed = false;
 
     this.root = new THREE.Group();
     this.root.name = 'AthleteModelRoot';
@@ -41,10 +221,11 @@ export class AthleteModelAdapter {
     this.bones = {};
     this._proxyRoot = new THREE.Group();
     this._proxyRoot.name = 'ProceduralAthleteProxy';
+    this._proxyRoot.scale.setScalar(this._heightScale);
     this.root.add(this._proxyRoot);
 
-    this._jetRigs = []; // ← 追加
-    this._jetTime = 0;  // ← 追加
+    this._jetRigs = [];
+    this._jetTime = 0;
 
     this._buildProxyRig();
     this._applyPoseImmediate(this._computePose(ANIM_STATES.IDLE, 0));
@@ -206,6 +387,17 @@ export class AthleteModelAdapter {
 
   _buildProxyRig() {
     const o = this.options;
+    const b = this._buildScale;
+    const torsoBuild = b;
+    const limbBuild = 1 + (b - 1) * 0.8;
+    const neckBuild = 1 + (b - 1) * 0.75;
+    const collarScale = 1 + (b - 1) * 0.65;
+    const handScaleXZ = 1 + (b - 1) * 0.45;
+    const shoeScaleX = 1 + (b - 1) * 0.35;
+    const shoulderOffsetX = 0.215 * (1 + (b - 1) * 0.88);
+    const hipOffsetX = this._hipHalfW;
+    const legSupporter =
+      o.legSupporter === 'full' || o.legSupporter === 'knee' ? o.legSupporter : 'none';
 
     const mats = {
       jersey: new THREE.MeshStandardMaterial({
@@ -253,6 +445,16 @@ export class AthleteModelAdapter {
         roughness: 0.75,
         metalness: 0.02,
       }),
+      supporterFull: new THREE.MeshStandardMaterial({
+        color: o.supporterColor,
+        roughness: 0.76,
+        metalness: 0.05,
+      }),
+      supporterKnee: new THREE.MeshStandardMaterial({
+        color: 0xf8fafc,
+        roughness: 0.82,
+        metalness: 0.02,
+      }),
     };
 
     const makeMesh = (geo, mat, pos = [0, 0, 0], scale = [1, 1, 1]) => {
@@ -276,7 +478,7 @@ export class AthleteModelAdapter {
         new THREE.CylinderGeometry(0.145, 0.155, 0.16, 16),
         mats.shorts,
         [0, 0.02, 0],
-        [1.08, 1.0, 0.74]
+        [1.08 * torsoBuild, 1.0, 0.74 * torsoBuild]
       )
     );
     hips.add(
@@ -284,7 +486,7 @@ export class AthleteModelAdapter {
         new THREE.CylinderGeometry(0.142, 0.146, 0.032, 16),
         mats.trim,
         [0, 0.095, 0],
-        [1.08, 1.0, 0.74]
+        [1.08 * torsoBuild, 1.0, 0.74 * torsoBuild]
       )
     );
 
@@ -299,7 +501,7 @@ export class AthleteModelAdapter {
         new THREE.CylinderGeometry(0.15, 0.135, 0.21, 16),
         mats.jersey,
         [0, 0.11, 0],
-        [1.06, 1.0, 0.72]
+        [1.06 * torsoBuild, 1.0, 0.72 * torsoBuild]
       )
     );
 
@@ -313,7 +515,7 @@ export class AthleteModelAdapter {
         new THREE.CylinderGeometry(0.185, 0.148, 0.26, 16),
         mats.jersey,
         [0, 0.13, 0],
-        [1.1, 1.0, 0.68]
+        [1.1 * torsoBuild, 1.0, 0.68 * torsoBuild]
       )
     );
     chest.add(
@@ -321,28 +523,68 @@ export class AthleteModelAdapter {
         new THREE.CylinderGeometry(0.183, 0.172, 0.045, 16),
         mats.trim,
         [0, 0.19, 0],
-        [1.11, 1.0, 0.7]
+        [1.11 * torsoBuild, 1.0, 0.7 * torsoBuild]
       )
     );
     chest.add(
-      makeMesh(new THREE.BoxGeometry(0.13, 0.14, 0.015), mats.trim, [0, 0.14, -0.118])
+      makeMesh(
+        new THREE.BoxGeometry(0.13, 0.14, 0.015),
+        mats.trim,
+        [0, 0.14, -0.118 * torsoBuild],
+        [torsoBuild, 1.0, 1.0]
+      )
     );
     chest.add(
       makeMesh(
         new THREE.SphereGeometry(0.175, 16, 12),
         mats.jersey,
         [0, 0.24, 0],
-        [1.14, 0.36, 0.68]
+        [1.14 * torsoBuild, 0.36, 0.68 * torsoBuild]
       )
     );
 
-    const collar = makeMesh(new THREE.TorusGeometry(0.068, 0.014, 8, 16), mats.trim, [
-      0,
-      0.265,
-      0.01,
-    ]);
+    const collar = makeMesh(
+      new THREE.TorusGeometry(0.068, 0.014, 8, 16),
+      mats.trim,
+      [0, 0.265, 0.01],
+      [collarScale, collarScale, 1.0]
+    );
     collar.rotation.x = Math.PI * 0.5 + 0.15;
     chest.add(collar);
+
+    // ユニフォーム背面ネーム（背中上部 y: 0.214..0.258 に湾曲配置・反転なし）
+    if (o.backName) {
+      const nameTex = getBackNameTexture(o.backName, o.jerseyColor, o.backNameColor);
+      const nameMat = new THREE.MeshStandardMaterial({
+        map: nameTex,
+        transparent: true,
+        alphaTest: 0.02,
+        depthWrite: false,
+        roughness: 0.65,
+        metalness: 0.02,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      });
+      const nameGeo = new THREE.CylinderGeometry(
+        0.187,
+        0.18,
+        0.044,
+        24,
+        1,
+        true,
+        Math.PI - 0.56,
+        1.12
+      );
+      const namePlate = new THREE.Mesh(nameGeo, nameMat);
+      namePlate.name = 'JerseyBackName';
+      namePlate.position.set(0, 0.236, 0);
+      namePlate.scale.set(1.11 * torsoBuild, 1.0, 0.7 * torsoBuild);
+      namePlate.renderOrder = 1;
+      namePlate.castShadow = false;
+      namePlate.receiveShadow = true;
+      chest.add(namePlate);
+    }
 
     // 3. 首・頭（Neck -> Head）
     const neck = new THREE.Group();
@@ -350,55 +592,27 @@ export class AthleteModelAdapter {
     neck.position.set(0, 0.26, 0.008);
     chest.add(neck);
 
-    neck.add(makeMesh(new THREE.CylinderGeometry(0.048, 0.056, 0.095, 12), mats.skin, [0, 0.042, 0]));
+    neck.add(
+      makeMesh(
+        new THREE.CylinderGeometry(0.048, 0.056, 0.095, 12),
+        mats.skin,
+        [0, 0.042, 0],
+        [neckBuild, 1.0, neckBuild]
+      )
+    );
 
     const head = new THREE.Group();
     head.name = 'Head';
     head.position.set(0, 0.085, 0.005);
     neck.add(head);
 
-    head.add(
-      makeMesh(new THREE.SphereGeometry(0.105, 18, 16), mats.skin, [0, 0.1, 0], [0.82, 1.04, 0.94])
-    );
-    head.add(
-      makeMesh(
-        new THREE.CylinderGeometry(0.068, 0.045, 0.075, 12),
-        mats.skin,
-        [0, 0.032, 0.024],
-        [0.95, 1.0, 0.9]
-      )
-    );
-    if (o.sunglasses) {
-      head.add(this._buildSunglasses());
-    }
-
-    const nose = makeMesh(new THREE.ConeGeometry(0.014, 0.034, 8), mats.skin, [0, 0.085, 0.098]);
-    nose.rotation.x = Math.PI * 0.35;
-    head.add(nose);
-
-    const hairMain = makeMesh(
-      new THREE.SphereGeometry(0.109, 16, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
-      mats.hair,
-      [0, 0.112, -0.008],
-      [0.85, 1.02, 0.98]
-    );
-    hairMain.rotation.x = -0.22;
-    head.add(hairMain);
-
-    head.add(
-      makeMesh(
-        new THREE.SphereGeometry(0.095, 14, 12),
-        mats.hair,
-        [0, 0.082, -0.035],
-        [0.86, 0.88, 0.78]
-      )
-    );
+    this._buildHead(head, mats, o, makeMesh);
 
     // 4. 左右の腕
     const buildArm = (sideSign, suffix) => {
       const shoulder = new THREE.Group();
       shoulder.name = `Shoulder${suffix}`;
-      shoulder.position.set(sideSign * 0.215, 0.215, 0);
+      shoulder.position.set(sideSign * shoulderOffsetX, 0.215, 0);
       chest.add(shoulder);
 
       shoulder.add(
@@ -406,17 +620,32 @@ export class AthleteModelAdapter {
           new THREE.SphereGeometry(0.062, 12, 10),
           mats.jersey,
           [0, 0, 0],
-          [0.92, 1.0, 0.95]
+          [0.92 * limbBuild, 1.0, 0.95 * limbBuild]
         )
       );
       shoulder.add(
-        makeMesh(new THREE.CylinderGeometry(0.056, 0.049, 0.13, 12), mats.jersey, [0, -0.065, 0])
+        makeMesh(
+          new THREE.CylinderGeometry(0.056, 0.049, 0.13, 12),
+          mats.jersey,
+          [0, -0.065, 0],
+          [limbBuild, 1.0, limbBuild]
+        )
       );
       shoulder.add(
-        makeMesh(new THREE.CylinderGeometry(0.05, 0.049, 0.018, 12), mats.trim, [0, -0.125, 0])
+        makeMesh(
+          new THREE.CylinderGeometry(0.05, 0.049, 0.018, 12),
+          mats.trim,
+          [0, -0.125, 0],
+          [limbBuild, 1.0, limbBuild]
+        )
       );
       shoulder.add(
-        makeMesh(new THREE.CylinderGeometry(0.044, 0.038, 0.18, 12), mats.skin, [0, -0.2, 0])
+        makeMesh(
+          new THREE.CylinderGeometry(0.044, 0.038, 0.18, 12),
+          mats.skin,
+          [0, -0.2, 0],
+          [limbBuild, 1.0, limbBuild]
+        )
       );
 
       const elbow = new THREE.Group();
@@ -424,16 +653,28 @@ export class AthleteModelAdapter {
       elbow.position.set(0, -0.29, 0);
       shoulder.add(elbow);
 
-      elbow.add(makeMesh(new THREE.SphereGeometry(0.037, 10, 10), mats.skin));
       elbow.add(
-        makeMesh(new THREE.CylinderGeometry(0.038, 0.028, 0.255, 12), mats.skin, [0, -0.13, 0])
+        makeMesh(
+          new THREE.SphereGeometry(0.037, 10, 10),
+          mats.skin,
+          [0, 0, 0],
+          [limbBuild, 1.0, limbBuild]
+        )
+      );
+      elbow.add(
+        makeMesh(
+          new THREE.CylinderGeometry(0.038, 0.028, 0.255, 12),
+          mats.skin,
+          [0, -0.13, 0],
+          [limbBuild, 1.0, limbBuild]
+        )
       );
       elbow.add(
         makeMesh(
           new THREE.SphereGeometry(0.034, 10, 10),
           mats.skin,
           [0, -0.285, 0.008],
-          [0.72, 1.35, 0.95]
+          [0.72 * handScaleXZ, 1.35, 0.95 * handScaleXZ]
         )
       );
 
@@ -447,7 +688,7 @@ export class AthleteModelAdapter {
     const buildLeg = (sideSign, suffix) => {
       const hip = new THREE.Group();
       hip.name = `Hip${suffix}`;
-      hip.position.set(sideSign * 0.102, 0, 0);
+      hip.position.set(sideSign * hipOffsetX, 0, 0);
       hips.add(hip);
 
       hip.add(
@@ -455,25 +696,125 @@ export class AthleteModelAdapter {
           new THREE.CylinderGeometry(0.088, 0.076, 0.2, 14),
           mats.shorts,
           [0, -0.095, 0],
-          [0.98, 1.0, 1.02]
+          [0.98 * limbBuild, 1.0, 1.02 * limbBuild]
         )
       );
       hip.add(
-        makeMesh(new THREE.CylinderGeometry(0.068, 0.052, 0.25, 14), mats.skin, [0, -0.295, 0])
+        makeMesh(
+          new THREE.CylinderGeometry(0.068, 0.052, 0.25, 14),
+          mats.skin,
+          [0, -0.295, 0],
+          [limbBuild, 1.0, limbBuild]
+        )
       );
+
+      // 大腿部側サポーター（フル／膝ともに太ももへ追従させて屈曲時の破綻を防止）
+      if (legSupporter === 'full') {
+        const thighSleeve = makeMesh(
+          new THREE.CylinderGeometry(0.0715, 0.0555, 0.246, 14),
+          mats.supporterFull,
+          [0, -0.297, 0],
+          [limbBuild, 1.0, limbBuild]
+        );
+        thighSleeve.name = `SupporterThigh${suffix}`;
+        hip.add(thighSleeve);
+      } else if (legSupporter === 'knee') {
+        const kneePadUpper = makeMesh(
+          new THREE.CylinderGeometry(0.0605, 0.058, 0.066, 16),
+          mats.supporterKnee,
+          [0, -0.39, 0],
+          [limbBuild, 1.0, limbBuild]
+        );
+        kneePadUpper.name = `KneePadUpper${suffix}`;
+        hip.add(kneePadUpper);
+      }
 
       const knee = new THREE.Group();
       knee.name = `Knee${suffix}`;
       knee.position.set(0, -0.42, 0);
       hip.add(knee);
 
-      knee.add(makeMesh(new THREE.SphereGeometry(0.051, 12, 10), mats.skin));
       knee.add(
-        makeMesh(new THREE.CylinderGeometry(0.054, 0.047, 0.21, 14), mats.skin, [0, -0.105, -0.005])
+        makeMesh(
+          new THREE.SphereGeometry(0.051, 12, 10),
+          mats.skin,
+          [0, 0, 0],
+          [limbBuild, 1.0, limbBuild]
+        )
       );
       knee.add(
-        makeMesh(new THREE.CylinderGeometry(0.047, 0.036, 0.2, 12), mats.sock, [0, -0.305, 0])
+        makeMesh(
+          new THREE.CylinderGeometry(0.054, 0.047, 0.21, 14),
+          mats.skin,
+          [0, -0.105, -0.005],
+          [limbBuild, 1.0, limbBuild]
+        )
       );
+      knee.add(
+        makeMesh(
+          new THREE.CylinderGeometry(0.047, 0.036, 0.2, 12),
+          mats.sock,
+          [0, -0.305, 0],
+          [limbBuild, 1.0, limbBuild]
+        )
+      );
+
+      // 膝〜ふくらはぎ側サポーター（靴下上端へ接続）
+      if (legSupporter === 'full') {
+        const kneeWrap = makeMesh(
+          new THREE.SphereGeometry(0.0555, 14, 12),
+          mats.supporterFull,
+          [0, 0, 0],
+          [limbBuild, 1.0, limbBuild]
+        );
+        kneeWrap.name = `SupporterKneeWrap${suffix}`;
+        knee.add(kneeWrap);
+
+        const calfSleeve = makeMesh(
+          new THREE.CylinderGeometry(0.0575, 0.0505, 0.214, 14),
+          mats.supporterFull,
+          [0, -0.105, -0.005],
+          [limbBuild, 1.0, limbBuild]
+        );
+        calfSleeve.name = `SupporterCalf${suffix}`;
+        knee.add(calfSleeve);
+
+        const sockConnectCuff = makeMesh(
+          new THREE.CylinderGeometry(0.0518, 0.0505, 0.018, 14),
+          mats.supporterFull,
+          [0, -0.206, -0.004],
+          [limbBuild, 1.0, limbBuild]
+        );
+        sockConnectCuff.name = `SupporterCuff${suffix}`;
+        knee.add(sockConnectCuff);
+      } else if (legSupporter === 'knee') {
+        const kneePadCore = makeMesh(
+          new THREE.SphereGeometry(0.058, 14, 12),
+          mats.supporterKnee,
+          [0, 0, 0.001],
+          [limbBuild, 0.96, limbBuild * 1.05]
+        );
+        kneePadCore.name = `KneePadCore${suffix}`;
+        knee.add(kneePadCore);
+
+        const kneePadLower = makeMesh(
+          new THREE.CylinderGeometry(0.059, 0.057, 0.07, 16),
+          mats.supporterKnee,
+          [0, -0.028, -0.002],
+          [limbBuild, 1.0, limbBuild]
+        );
+        kneePadLower.name = `KneePadLower${suffix}`;
+        knee.add(kneePadLower);
+
+        const kneePadFront = makeMesh(
+          new THREE.SphereGeometry(0.038, 12, 10),
+          mats.supporterKnee,
+          [0, 0.002, 0.042],
+          [0.92 * limbBuild, 1.15, 0.56 * limbBuild]
+        );
+        kneePadFront.name = `KneePadFront${suffix}`;
+        knee.add(kneePadFront);
+      }
 
       const ankle = new THREE.Group();
       ankle.name = `Ankle${suffix}`;
@@ -481,21 +822,36 @@ export class AthleteModelAdapter {
       knee.add(ankle);
 
       ankle.add(
-        makeMesh(new THREE.BoxGeometry(0.094, 0.062, 0.245), mats.shoe, [0, -0.036, 0.058])
+        makeMesh(
+          new THREE.BoxGeometry(0.094, 0.062, 0.245),
+          mats.shoe,
+          [0, -0.036, 0.058],
+          [shoeScaleX, 1.0, 1.0]
+        )
       );
       ankle.add(
         makeMesh(
           new THREE.SphereGeometry(0.047, 12, 10),
           mats.shoe,
           [0, -0.042, 0.175],
-          [1.0, 0.62, 1.05]
+          [1.0 * shoeScaleX, 0.62, 1.05]
         )
       );
       ankle.add(
-        makeMesh(new THREE.BoxGeometry(0.098, 0.022, 0.12), mats.shoeAccent, [0, -0.036, 0.045])
+        makeMesh(
+          new THREE.BoxGeometry(0.098, 0.022, 0.12),
+          mats.shoeAccent,
+          [0, -0.036, 0.045],
+          [shoeScaleX, 1.0, 1.0]
+        )
       );
       ankle.add(
-        makeMesh(new THREE.BoxGeometry(0.098, 0.018, 0.265), mats.sole, [0, -0.076, 0.062])
+        makeMesh(
+          new THREE.BoxGeometry(0.098, 0.018, 0.265),
+          mats.sole,
+          [0, -0.076, 0.062],
+          [shoeScaleX, 1.0, 1.0]
+        )
       );
       if (o.footJet) {
         const jetRig = this._buildFootJet();
@@ -526,6 +882,329 @@ export class AthleteModelAdapter {
       kneeR: legR.knee,
       ankleR: legR.ankle,
     };
+  }
+
+  /**
+   * 頭部全体の統一サーフェス関数（1枚の滑らかな頭蓋＋頬〜あごの自然な絞り＋平らな前面）
+   * theta: 0(頭頂) 〜 π(あご下), phi: 0(正面+Z) 〜 2π
+   */
+  /**
+   * 球体を使わないシンプルな角丸ヘッド＋耳＋鼻＋一体型ヘア＋平面顔パッチを構築
+   */
+  _buildHead(head, mats, o, makeMesh) {
+    const headSpec = {
+      width: 0.162,
+      height: 0.202,
+      depth: 0.168,
+      radius: 0.026,
+      centerY: 0.104,
+      chinTaperX: 0.2,
+      napeTaperZ: 0.16,
+      segments: 16,
+    };
+    const faceFrontZ = headSpec.depth * 0.5; // +0.084（前面の完全フラット面）
+
+    // 1. 頭部本体（角丸ボックス＋あごの穏やかな絞り・完全フラット前面）
+    const headGeo = this._createRoundedHeadGeometry(headSpec);
+    const headMesh = makeMesh(headGeo, mats.skin);
+    headMesh.name = 'SimpleHead';
+    head.add(headMesh);
+
+    // 2. 左右の耳
+    for (const sideSign of [1, -1]) {
+      const ear = makeMesh(
+        new THREE.SphereGeometry(0.02, 12, 10),
+        mats.skin,
+        [sideSign * 0.082, 0.098, -0.006],
+        [0.42, 1.15, 0.72]
+      );
+      ear.rotation.y = -sideSign * 0.16;
+      ear.name = sideSign > 0 ? 'EarL' : 'EarR';
+      head.add(ear);
+    }
+
+    // 3. シンプルな立体鼻（フラット前面へわずかに埋め込んで隙間ゼロ）
+    const noseMat = mats.skin.clone();
+    const nose = new THREE.Group();
+    nose.name = 'Nose';
+    nose.position.set(0, 0.094, faceFrontZ - 0.002);
+
+    const noseBridge = makeMesh(
+      new THREE.CylinderGeometry(0.0055, 0.01, 0.038, 10),
+      noseMat,
+      [0, 0.006, 0.005],
+      [0.85, 1.0, 1.32]
+    );
+    noseBridge.rotation.x = -0.34;
+    nose.add(noseBridge);
+
+    const noseTip = makeMesh(
+      new THREE.SphereGeometry(0.0094, 12, 10),
+      noseMat,
+      [0, -0.009, 0.0132],
+      [1.06, 0.86, 1.15]
+    );
+    nose.add(noseTip);
+    head.add(nose);
+
+    // 4. サングラス
+    if (o.sunglasses) {
+      head.add(this._buildSunglasses());
+    }
+
+    // 5. シンプルな1枚ベベル押し出しヘア（継ぎ目・ギザギザゼロ）
+    const hairGeo = this._createSimpleHairGeometry(headSpec, Boolean(o.faceImage));
+    const hairMain = makeMesh(hairGeo, mats.hair);
+    hairMain.name = 'HairMain';
+    head.add(hairMain);
+
+    // 6. 完全フラットな顔画像パッチ
+    if (o.faceImage) {
+      head.add(this._buildFacePatch(o, { nose, noseMat }, faceFrontZ));
+    }
+  }
+
+  /**
+   * 前面が完全に平らで、角とあごだけが滑らかに丸いシンプルな頭部ジオメトリ
+   */
+  _createRoundedHeadGeometry({
+    width = 0.162,
+    height = 0.202,
+    depth = 0.168,
+    radius = 0.026,
+    centerY = 0.104,
+    chinTaperX = 0.2,
+    napeTaperZ = 0.16,
+    segments = 16,
+  } = {}) {
+    const geo = new THREE.BoxGeometry(width, height, depth, segments, segments, segments);
+    const pos = geo.attributes.position;
+    const norm = geo.attributes.normal;
+
+    const hx = width * 0.5;
+    const hy = height * 0.5;
+    const hz = depth * 0.5;
+    const r = Math.min(radius, hx * 0.9, hy * 0.9, hz * 0.9);
+    const ix = hx - r;
+    const iy = hy - r;
+    const iz = hz - r;
+
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+
+      // 角丸ボックスへの射影（前面中央は完全な平面 z = +hz）
+      const cx = THREE.MathUtils.clamp(vx, -ix, ix);
+      const cy = THREE.MathUtils.clamp(vy, -iy, iy);
+      const cz = THREE.MathUtils.clamp(vz, -iz, iz);
+
+      const dx = vx - cx;
+      const dy = vy - cy;
+      const dz = vz - cz;
+      const dLen = Math.hypot(dx, dy, dz);
+
+      const nx = dLen > 1e-6 ? dx / dLen : norm.getX(i);
+      const ny = dLen > 1e-6 ? dy / dLen : norm.getY(i);
+      const nz = dLen > 1e-6 ? dz / dLen : norm.getZ(i);
+
+      const rx = cx + nx * r;
+      const ry = cy + ny * r;
+      const rz = cz + nz * r;
+
+      // 下半分だけ穏やかにあご・後頭部下側を絞る（前面 z > 0 は平面のまま維持）
+      let fx = 1.0;
+      let dfx = 0.0;
+      let fz = 1.0;
+      let dfz = 0.0;
+
+      if (ry < 0) {
+        const t = THREE.MathUtils.clamp(-ry / hy, 0, 1);
+        const s = t * t * (3 - 2 * t);
+        const dsdy = -(6 * t * (1 - t)) / hy;
+
+        fx = 1.0 - chinTaperX * s;
+        dfx = -chinTaperX * dsdy;
+
+        if (rz < 0) {
+          fz = 1.0 - napeTaperZ * s;
+          dfz = -napeTaperZ * dsdy;
+        }
+      }
+
+      // 変形に対する厳密な解析法線（Box面の継ぎ目シームを完全に消す）
+      const tnx = nx / fx;
+      const tny = ny - (nx * rx * dfx) / fx - (nz * rz * dfz) / fz;
+      const tnz = nz / fz;
+      const nLen = Math.max(Math.hypot(tnx, tny, tnz), 1e-6);
+
+      pos.setXYZ(i, rx * fx, ry + centerY, rz * fz);
+      norm.setXYZ(i, tnx / nLen, tny / nLen, tnz / nLen);
+    }
+
+    pos.needsUpdate = true;
+    norm.needsUpdate = true;
+    geo.computeBoundingSphere();
+    return geo;
+  }
+
+  /**
+   * 2D多角形の角を滑らかに丸めた Shape を生成する共通ヘルパー
+   */
+  _createRoundedPolygonShape(points, cornerR = 0.012) {
+    const shape = new THREE.Shape();
+    const len = points.length;
+    for (let i = 0; i < len; i++) {
+      const prev = points[(i - 1 + len) % len];
+      const curr = points[i];
+      const next = points[(i + 1) % len];
+
+      const vPrev = new THREE.Vector2().subVectors(prev, curr);
+      const vNext = new THREE.Vector2().subVectors(next, curr);
+      const r = Math.min(cornerR, vPrev.length() * 0.38, vNext.length() * 0.38);
+
+      const before = curr.clone().addScaledVector(vPrev.normalize(), r);
+      const after = curr.clone().addScaledVector(vNext.normalize(), r);
+
+      if (i === 0) {
+        shape.moveTo(before.x, before.y);
+      } else {
+        shape.lineTo(before.x, before.y);
+      }
+      shape.quadraticCurveTo(curr.x, curr.y, after.x, after.y);
+    }
+    shape.closePath();
+    return shape;
+  }
+
+  /**
+   * 横顔の完全凸シルエットを滑らかベベルで押し出した一体型ヘア
+   */
+  _createSimpleHairGeometry(headSpec, hasFaceImage) {
+    const bevelSize = 0.02;
+    const bevelThickness = 0.026;
+    const hairTotalWidth = headSpec.width + 0.012; // 頭幅より左右 6mm だけ厚く包む
+    const extrudeDepth = hairTotalWidth - bevelThickness * 2;
+
+    const frontY = hasFaceImage ? 0.194 : 0.188;
+    const templeY = hasFaceImage ? 0.168 : 0.162;
+
+    // 2D座標 (shapeX = 前後Z, shapeY = 上下Y) の完全凸5角形（ベベル破綻ゼロ）
+    const profilePts = [
+      new THREE.Vector2(0.066, frontY),   // 額の上前
+      new THREE.Vector2(-0.072, frontY),  // 頭頂〜後頭部の上
+      new THREE.Vector2(-0.068, 0.08),    // 襟足の後端
+      new THREE.Vector2(-0.042, 0.086),   // 耳の後ろ下
+      new THREE.Vector2(0.046, templeY),  // こめかみ上
+    ];
+
+    const shape = this._createRoundedPolygonShape(profilePts, 0.014);
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: extrudeDepth,
+      bevelEnabled: true,
+      bevelSize,
+      bevelThickness,
+      bevelSegments: 6,
+      curveSegments: 10,
+    });
+
+    // ローカルZ中心を原点に合わせ、shapeX(+方向) をワールド前方(+Z)へ回転
+    geo.translate(0, 0, -extrudeDepth * 0.5);
+    geo.rotateY(-Math.PI / 2);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  /**
+   * 頭部のフラット前面にぴったり収まる完全平面の顔画像パッチ
+   */
+  _buildFacePatch(o, parts = {}, faceFrontZ = 0.084) {
+    const scale = THREE.MathUtils.clamp(Number(o.faceScale) || 1.0, 0.5, 1.6);
+    const offsetY = Number(o.faceOffsetY) || 0.0;
+
+    // 頭部のフラット領域の内側に収まるシンプルな角丸台形（完全平面）
+    const topY = 0.17;
+    const bottomY = 0.03;
+    const patchPts = [
+      new THREE.Vector2(-0.054, topY),
+      new THREE.Vector2(-0.044, bottomY),
+      new THREE.Vector2(0.044, bottomY),
+      new THREE.Vector2(0.054, topY),
+    ];
+    const patchShape = this._createRoundedPolygonShape(patchPts, 0.014);
+    const geo = new THREE.ShapeGeometry(patchShape, 8);
+
+    // 1:1 のアスペクト比を保った平面 UV マッピング（歪みゼロ）
+    const faceHeight = topY - bottomY;
+    const centerY = (topY + bottomY) * 0.5;
+    const posAttr = geo.attributes.position;
+    const uvAttr = geo.attributes.uv;
+
+    for (let i = 0; i < posAttr.count; i++) {
+      const vx = posAttr.getX(i);
+      const vy = posAttr.getY(i);
+      const u = 0.5 + vx / (faceHeight * scale);
+      const v = 0.5 + (vy - centerY) / (faceHeight * scale) + offsetY;
+      uvAttr.setXY(i, u, v);
+    }
+    uvAttr.needsUpdate = true;
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.68,
+      metalness: 0.0,
+      transparent: true,
+      depthWrite: false,
+      alphaTest: 0.01,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'FaceImagePatch';
+    mesh.position.set(0, 0, faceFrontZ + 0.0012);
+    mesh.renderOrder = 1;
+    mesh.visible = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+
+    loadFaceTexture(o.faceImage, {
+      feather: o.faceFeather,
+      zoom: o.faceZoom,
+    })
+      .then(({ texture, noseColor }) => {
+        if (this._disposed) return;
+        mat.map = texture;
+        mat.needsUpdate = true;
+        mesh.visible = true;
+
+        if (parts.nose) {
+          parts.nose.visible = !o.hideNoseWithFace;
+          if (noseColor && parts.noseMat) {
+            parts.noseMat.color.setHex(o.skinColor).lerp(noseColor, 0.78);
+            parts.noseMat.needsUpdate = true;
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn(`Failed to load face image: ${o.faceImage}`, err);
+      });
+
+    return mesh;
+  }
+
+  dispose() {
+    this._disposed = true;
+    this.root.traverse((obj) => {
+      if (!obj.isMesh) return;
+      obj.geometry?.dispose?.();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        // texture は _faceTextureCache で共有しているため破棄しない
+        m?.dispose?.();
+      }
+    });
   }
 
   _buildSunglasses() {
@@ -588,11 +1267,13 @@ export class AthleteModelAdapter {
       const glintMain = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.042, 0.003), glintMat);
       glintMain.position.set(-0.016, 0.002, 0.012);
       glintMain.rotation.z = -0.38;
+      glintMain.renderOrder = 2;
       eyeGroup.add(glintMain);
 
       const glintSub = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.036, 0.003), glintMat);
       glintSub.position.set(0.002, -0.002, 0.012);
       glintSub.rotation.z = -0.38;
+      glintSub.renderOrder = 2;
       eyeGroup.add(glintSub);
 
       group.add(eyeGroup);
@@ -841,7 +1522,7 @@ export class AthleteModelAdapter {
         return this._computeReceivePose(progress);
       case ANIM_STATES.TOSS:
         return this._computeTossPose(progress);
-      case ANIM_STATES.SERVE_THROW: // ← 追加
+      case ANIM_STATES.SERVE_THROW:
         return this._computeServeThrowPose(progress);
       case ANIM_STATES.TAP:
         return this._computeTapPose(progress);
@@ -1002,7 +1683,6 @@ export class AthleteModelAdapter {
     };
   }
 
-  // トス：脚の側面（インサイド）を上に向けて、下からふわっと掬い上げるモーション
   // トス：脚の側面（インサイド）を上に向けて、自分の正面（お腹〜胸あたり）まで掬い上げる
   _computeTossPose(p) {
     const dip = AthleteModelAdapter._bell(p, 0.0, 0.16, 0.34);
@@ -1036,6 +1716,7 @@ export class AthleteModelAdapter {
       ankleR: [-0.08 + 0.06 * lift, 0.28 * lift, -0.58 * lift],
     };
   }
+
   // サーブトス（投げ）：少し前かがみ＋やや上目線から、腕を振り上げながら上体を起こす
   _computeServeThrowPose(p) {
     const crouch = AthleteModelAdapter._bell(p, 0.0, 0.22, 0.48);
@@ -1098,32 +1779,23 @@ export class AthleteModelAdapter {
     };
   }
 
- /* ------------------------------------------------------------------------
-   * Scissors（ネット背向け踏み切り → 背中が右側を向いた寝かせ蹴り →
-   *           右半身が下・背中がこちら向きの両手両足倒れ込み着地）
-   * - 0.00..0.14: 必ずネットに背中を向けて深く踏み込む (y: 0 -> π)
-   * - 0.14..0.44: 跳躍＋背中を自陣から見て右側 (y = π/2) に向けて水平に寝かせ、
-   *               左リード脚から右脚を高打点へハサミ入れ替え (p ≒ 0.38 が打点)
-   * - 0.44..0.68: 背中がこちら (y = 0) を向き、右半身が下になった姿勢で落下
-   * - 0.68..0.86: 両手両足で床へ倒れ込み着地して衝撃吸収
-   * - 0.86..1.00: 床を押して起き上がり
-   * ------------------------------------------------------------------------ */
   /* ------------------------------------------------------------------------
    * Scissors（ネット背向け踏み切り → 背中右向き寝かせ蹴り →
    *           右半身下＆背中手前向きで落下 → 頭が右向きの両手両足倒れ込み着地）
    * ------------------------------------------------------------------------ */
   _computeScissorsPose(p) {
     const crouch = AthleteModelAdapter._bell(p, 0.0, 0.08, 0.16);
-    const airPhase = THREE.MathUtils.clamp((p - 0.11) / 0.55, 0, 1);
+    const airPhase = THREE.MathUtils.clamp((p - 0.11) / 0.66, 0, 1);
     const jumpArc = Math.sin(airPhase * Math.PI);
 
     const leadLift = AthleteModelAdapter._bell(p, 0.12, 0.24, 0.37);
     const strike = AthleteModelAdapter._bell(p, 0.26, 0.38, 0.52);
-    const recline = AthleteModelAdapter._bell(p, 0.13, 0.37, 0.54);
-    const fallBrace = AthleteModelAdapter._bell(p, 0.44, 0.64, 0.88);
-    const groundCollapse = AthleteModelAdapter._bell(p, 0.61, 0.76, 0.98);
+    // インパクトの瞬間に右脚を外旋させ、足の裏をこちら（カメラ側）へ向ける
+    const impactTurnOut = AthleteModelAdapter._bell(p, 0.29, 0.38, 0.2);
+    const recline = AthleteModelAdapter._bell(p, 0.13, 0.37, 0.56);
+    const fallBrace = AthleteModelAdapter._bell(p, 0.46, 0.72, 0.92);
+    const groundCollapse = AthleteModelAdapter._bell(p, 0.68, 0.83, 0.99);
 
-    // 体の向き・傾き（頭がずっと自陣から見て右側 -X を向いたまま、仰向け→右半身下→両手両足着地へ）
     let hipsYaw = 0;
     let hipsPitch = 0;
     let hipsRoll = 0;
@@ -1135,34 +1807,34 @@ export class AthleteModelAdapter {
       hipsYaw = Math.PI * e;
       hipsPitch = 0.12 * e;
     } else if (p < 0.42) {
-      // 背中が右側を向く仰向け寝かせ蹴り（頭は右側 -X）
+      // 背中が右側を向く仰向け寝かせ蹴り（頭は右側）
       const t = (p - 0.14) / 0.28;
       const e = t * t * (3 - 2 * t);
       hipsYaw = THREE.MathUtils.lerp(Math.PI, Math.PI * 0.5, e);
       hipsPitch = THREE.MathUtils.lerp(0.12, -1.36, e);
       hipsRoll = 0;
-    } else if (p < 0.56) {
-      // 落下前半：右半身が真下・背中がこちら向き（カメラ側）・頭は右側のまま
-      const t = (p - 0.42) / 0.14;
+    } else if (p < 0.62) {
+      // 打撃後の落下前半（区間を広げてゆっくり反転：右半身下・背中手前向き）
+      const t = (p - 0.42) / 0.2;
       const e = t * t * (3 - 2 * t);
       hipsYaw = THREE.MathUtils.lerp(Math.PI * 0.5, 0, e);
       hipsPitch = THREE.MathUtils.lerp(-1.36, 0, e);
       hipsRoll = THREE.MathUtils.lerp(0, Math.PI * 0.5, e);
-    } else if (p < 0.72) {
-      // 落下後半〜着地：頭は右向きのまま右半身やや下で両手両足接地
-      const t = (p - 0.56) / 0.16;
+    } else if (p < 0.82) {
+      // 打撃後の落下後半〜着地（ゆっくり両手両足接地へ）
+      const t = (p - 0.62) / 0.2;
       const e = t * t * (3 - 2 * t);
       hipsYaw = THREE.MathUtils.lerp(0, -1.22, e);
       hipsPitch = THREE.MathUtils.lerp(0, 1.24, e);
       hipsRoll = THREE.MathUtils.lerp(Math.PI * 0.5, 0.34, e);
-    } else if (p < 0.86) {
+    } else if (p < 0.9) {
       // 倒れ込みホールド（頭＝右側）
       hipsYaw = -1.22;
       hipsPitch = 1.24;
       hipsRoll = 0.34;
     } else {
       // 床を押して起き上がり
-      const t = (p - 0.86) / 0.14;
+      const t = (p - 0.9) / 0.1;
       const e = t * t * (3 - 2 * t);
       hipsYaw = THREE.MathUtils.lerp(-1.22, 0, e);
       hipsPitch = THREE.MathUtils.lerp(1.24, 0, e);
@@ -1217,9 +1889,10 @@ export class AthleteModelAdapter {
       ],
       ankleL: [0.3 * recline + 0.24 * braceHands, 0, 0],
 
+      // 右蹴り足：インパクトの瞬間に大きく外旋（hipR.y ≒ -1.30）して足の裏をこちら側へ向ける
       hipR: [
         -0.32 * crouch + 0.28 * leadLift - 1.72 * strike - 1.28 * braceHands,
-        -0.18 * strike,
+        -0.18 * strike - 1.12 * impactTurnOut,
         -0.16 * strike - 0.26 * braceHands,
       ],
       kneeR: [
@@ -1227,7 +1900,11 @@ export class AthleteModelAdapter {
         0,
         0,
       ],
-      ankleR: [0.54 * strike + 0.24 * braceHands, 0, -0.1 * strike],
+      ankleR: [
+        0.54 * strike + 0.56 * impactTurnOut + 0.24 * braceHands,
+        0,
+        -0.14 * strike,
+      ],
     };
   }
 
@@ -1246,8 +1923,6 @@ export class AthleteModelAdapter {
     const groundCollapse = AthleteModelAdapter._bell(p, 0.61, 0.76, 0.98);
 
     // 1. 体の向き（Y軸）：
-    //    ネット背向け(-π) → お腹ネット向き(-2π) → 着地は頭が左側(-1.5π ≡ +π/2) → 起き上がり(-2π)
-   // 1. 体の向き（Y軸）：
     //    ネット背向け(+π) → 自陣側を通って一回転しお腹ネット向き(+2π)
     //    → 頭が左側のままうつ伏せ着地(+2.5π) → 起き上がり(+2π)
     let hipsYaw = 0;
@@ -1403,7 +2078,7 @@ export class AthleteModelAdapter {
     }
 
     // 左軸足裏を床 y = 0 の一点へ完全固定するための腰座標補正
-    const hipHalfW = 0.102;
+    const hipHalfW = this._hipHalfW;
     const leftKneeBend = 0.08 * tiltFactor;
     const hipsPosX = hipHalfW * (1 - Math.cos(leanZ));
     const hipsPosY = 0.902 + hipHalfW * Math.sin(leanZ) - 0.015 * leftKneeBend;
@@ -1438,12 +2113,13 @@ export class AthleteModelAdapter {
   }
 
   /* ------------------------------------------------------------------------
-   * Block（背面〜半身で右脚を一直線に高く突き上げるハイブロック →
-   *        ほぼその姿勢のまま左脚だけを下ろして左足一本で着地＆硬直）
-   * - 0.00..0.11: 踏み切りしゃがみ＆ネット背向けターン
-   * - 0.11..0.51: 空中ハイブロック（右脚まっすぐ高挙上・左脚軽く畳み）
-   * - 0.51..0.85: 左足1本で接地〜膝で衝撃吸収しながら片足ホールド（速攻封じ）
-   * - 0.85..1.00: 右脚を下ろして正面の構えへ復帰
+   * Block（背面〜半身ハイブロック・空中は両足の裏が下向き →
+   *        左足1本で着地した直後に右足を下ろし、低い体勢で立て直す硬直）
+   * - 0.00..0.11: 踏み切りしゃがみ＆背面ターン
+   * - 0.11..0.51: 空中ハイブロック（右脚高挙上・両足の靴底が下向き）
+   * - 0.51..0.70: 左足1本で接地し、衝撃を吸収しながら右脚を床へ下ろす
+   * - 0.70..0.90: 両足着地後の低いリカバリー姿勢（速攻封じ硬直）
+   * - 0.90..1.00: 正面の構えへ起き上がり
    * ------------------------------------------------------------------------ */
   /* ------------------------------------------------------------------------
    * Block（背面〜半身ハイブロック・空中は両足の裏が下向き →
@@ -1580,13 +2256,18 @@ export class AthleteModelAdapter {
       ankleL: [ankleLX, 0, 0],
 
       // 右脚：空中は外旋(-1.48)＋高挙上(-1.58)＋足首調整(+1.48)で靴底が下を向く
+      // 右脚：胴をいじらず hipR[1] = 0.58 固定のまま、脛をネットと水平・平行＆靴底を下へ固定
       hipR: [
-        -0.34 * crouch - 0.08 * rightLegHold + landRightHipX,
-        -1.48 * rightLegHold,
-        -1.58 * rightLegHold,
+        -0.34 * crouch * (1 - rightLegHold) - 2.03 * rightLegHold + landRightHipX,
+        0.58 * rightLegHold,
+        -1.25 * rightLegHold,
       ],
-      kneeR: [0.68 * crouch + 0.28 * rightLegHold + landRightKneeX, 0, 0],
-      ankleR: [1.48 * rightLegHold + landRightAnkleX, 0, 0.22 * rightLegHold],
+      kneeR: [
+        0.68 * crouch * (1 - rightLegHold) + 1.24 * rightLegHold + landRightKneeX,
+        0,
+        0,
+      ],
+      ankleR: [landRightAnkleX, 0, 0],
     };
     const worldYaw =
       this.root.rotation.y + (this.root.parent ? this.root.parent.rotation.y : 0);
@@ -1661,7 +2342,7 @@ export class AthleteModelAdapter {
     b.kneeL.rotation.set(pose.kneeL[0], pose.kneeL[1], pose.kneeL[2]);
     b.ankleL.rotation.set(pose.ankleL[0], pose.ankleL[1], pose.ankleL[2]);
 
-    b.hipR.rotation.set(pose.hipR[0], pose.hipR[1], pose.hipR[2]);
+    b.hipR.rotation.set(pose.hipR[0], 0.58, pose.hipR[2]);
     b.kneeR.rotation.set(pose.kneeR[0], pose.kneeR[1], pose.kneeR[2]);
     b.ankleR.rotation.set(pose.ankleR[0], pose.ankleR[1], pose.ankleR[2]);
   }

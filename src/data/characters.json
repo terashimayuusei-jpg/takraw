@@ -21,7 +21,17 @@
         "hairColor": "#1e1b18",
         "sockColor": "#f1f5f9",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#38bdf8"
+        "shoeAccentColor": "#38bdf8",
+        "heightCm": 175,
+        "build": 1,
+        "legSupporter": "none",
+        "backName": null,
+        "faceImage": "./faces/attack_a.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": false,
+        "hideNoseWithFace": true
       }
     },
     {
@@ -43,7 +53,17 @@
         "hairColor": "#18181b",
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#f43f5e"
+        "shoeAccentColor": "#f43f5e",
+        "heightCm": 180,
+        "build": 0.9,
+        "legSupporter": "none",
+        "backName": null,
+        "faceImage": "./faces/attack_b.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       }
     },
     {
@@ -65,7 +85,17 @@
         "hairColor": "#27201c",
         "sockColor": "#f1f5f9",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#fbbf24"
+        "shoeAccentColor": "#fbbf24",
+        "heightCm": 175,
+        "build": 1,
+        "legSupporter": "none",
+        "backName": null,
+        "faceImage": "./faces/tosser.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       }
     },
     {
@@ -87,7 +117,17 @@
         "hairColor": "#31251d",
         "sockColor": "#f1f5f9",
         "shoeColor": "#e2e8f0",
-        "shoeAccentColor": "#10b981"
+        "shoeAccentColor": "#10b981",
+        "heightCm": 175,
+        "build": 1.0,
+        "legSupporter": "none",
+        "backName": null,
+        "faceImage": "./faces/tosser_b.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       }
     },
     {
@@ -109,7 +149,17 @@
         "hairColor": "#171717",
         "sockColor": "#f1f5f9",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#f97316"
+        "shoeAccentColor": "#f97316",
+        "heightCm": 170,
+        "build": 1.1,
+        "legSupporter": "none",
+        "backName": null,
+        "faceImage": "./faces/server_a.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       }
     },
     {
@@ -131,7 +181,17 @@
         "hairColor": "#241d18",
         "sockColor": "#f1f5f9",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#38bdf8"
+        "shoeAccentColor": "#38bdf8",
+        "heightCm": 180,
+        "build": 0.9,
+        "legSupporter": "none",
+        "backName": null,
+        "faceImage": "./faces/server_b.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       }
     },
     {
@@ -153,7 +213,17 @@
         "hairColor": "#1c1917",
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#ef4444"
+        "shoeAccentColor": "#ef4444",
+        "heightCm": 165,
+        "build": 1.05,
+        "legSupporter": "none",
+        "backName": "TAKASHI",
+        "faceImage": "./faces/takashi.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "goldImpact": true }
     },
@@ -176,7 +246,17 @@
         "hairColor": "#111111",
         "sockColor": "#ffffff",
         "shoeColor": "#ffffff",
-        "shoeAccentColor": "#dc2626"
+        "shoeAccentColor": "#dc2626",
+        "heightCm": 180,
+        "build": 0.95,
+        "legSupporter": "none",
+        "backName": "BAGAS",
+        "faceImage": "./faces/bagas.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "sunglasses": true }
     },
@@ -199,7 +279,17 @@
         "hairColor": "#18181b",
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#2563eb"
+        "shoeAccentColor": "#2563eb",
+        "heightCm": 178,
+        "build": 1.03,
+        "legSupporter": "knee",
+        "backName": "YON SU",
+        "faceImage": "./faces/yon_su.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "girlCheer": true }
     },
@@ -223,7 +313,17 @@
         "hairColor": "#111111",
         "sockColor": "#facc15",
         "shoeColor": "#18181b",
-        "shoeAccentColor": "#facc15"
+        "shoeAccentColor": "#facc15",
+        "heightCm": 170,
+        "build": 1.1,
+        "legSupporter": "full",
+        "backName": "AZLAN",
+        "faceImage": "./faces/azlan.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": false,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "dragonTrail": true, "dragonColor": "#facc15", "dragonAccent": "#f97316" }
     },
@@ -246,7 +346,17 @@
         "hairColor": "#141414",
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#facc15"
+        "shoeAccentColor": "#facc15",
+        "heightCm": 188,
+        "build": 0.9,
+        "legSupporter": "knee",
+        "backName": "PORNCHAI",
+        "faceImage": "./faces/pornchai.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "footJet": true, "sparkImpact": true, "ballRocket": true }
     },
@@ -270,7 +380,17 @@
         "hairColor": "#1f1b18",
         "sockColor": "#f1f5f9",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#14b8a6"
+        "shoeAccentColor": "#14b8a6",
+        "heightCm": 175,
+        "build": 1.0,
+        "legSupporter": "none",
+        "backName": "YUTA",
+        "faceImage": "./faces/yuta.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "tossBallGold": true }
     },
@@ -294,7 +414,17 @@
         "hairColor": "#1f1b18",
         "sockColor": "#f1f5f9",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#14b8a6"
+        "shoeAccentColor": "#14b8a6",
+        "heightCm": 180,
+        "build": 1.1,
+        "legSupporter": "none",
+        "backName": "DAIKI",
+        "faceImage": "./faces/daiki.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "goldImpact": true }
     },
@@ -318,7 +448,17 @@
         "hairColor": "#1c1917",
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#ef4444"
+        "shoeAccentColor": "#ef4444",
+        "heightCm": 170,
+        "build": 1.2,
+        "legSupporter": "none",
+        "backName": "KAI",
+        "faceImage": "./faces/kai.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "sunglasses": true }
     },
@@ -342,7 +482,17 @@
         "hairColor": "#111111",
         "sockColor": "#ffffff",
         "shoeColor": "#ffffff",
-        "shoeAccentColor": "#dc2626"
+        "shoeAccentColor": "#dc2626",
+        "heightCm": 173,
+        "build": 0.9,
+        "legSupporter": "full",
+        "backName": "DIMAS",
+        "faceImage": "./faces/dimas.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "tossBallFreeze": true }
     },
@@ -366,7 +516,17 @@
         "hairColor": "#18181b",
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#2563eb"
+        "shoeAccentColor": "#2563eb",
+        "heightCm": 180,
+        "build": 0.9,
+        "legSupporter": "knee",
+        "backName": "JI-HOON",
+        "faceImage": "./faces/jihoon.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "sunglasses": true }
     },
@@ -390,7 +550,17 @@
         "hairColor": "#111111",
         "sockColor": "#facc15",
         "shoeColor": "#18181b",
-        "shoeAccentColor": "#facc15"
+        "shoeAccentColor": "#facc15",
+        "heightCm": 190,
+        "build": 0.85,
+        "legSupporter": "full",
+        "backName": "SYAHIR",
+        "faceImage": "./faces/syahir.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "dragonTrail": true, "dragonColor": "#facc15", "dragonAccent": "#ef4444" }
     },
@@ -414,7 +584,17 @@
         "hairColor": "#141414",
         "sockColor": "#f8fafc",
         "shoeColor": "#f8fafc",
-        "shoeAccentColor": "#facc15"
+        "shoeAccentColor": "#facc15",
+        "heightCm": 173,
+        "build": 1.05,
+        "legSupporter": "full",
+        "backName": "PATTAWEE",
+        "faceImage": "./faces/pattawee.png",
+        "faceZoom": 1.0,
+        "faceScale": 1.0,
+        "faceOffsetY": 0.0,
+        "faceFeather": true,
+        "hideNoseWithFace": true
       },
       "signatureEffect": { "flowerOnAction": true }
     }

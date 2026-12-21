@@ -35,7 +35,16 @@ function normalizeStats(raw = {}, base = DEFAULT_STATS) {
   };
 }
 
+function normalizeLegSupporter(val) {
+  if (typeof val !== 'string') return 'none';
+  const v = val.trim().toLowerCase();
+  return v === 'full' || v === 'knee' ? v : 'none';
+}
+
 function normalizeAppearance(raw = {}) {
+  const rawHeight = raw.heightCm != null && raw.heightCm !== '' ? Number(raw.heightCm) : NaN;
+  const rawBuild = raw.build != null && raw.build !== '' ? Number(raw.build) : NaN;
+
   return {
     jerseyColor: parseColorValue(raw.jerseyColor, 0x1d4ed8),
     jerseyTrimColor: parseColorValue(raw.jerseyTrimColor, 0xf8fafc),
@@ -45,8 +54,26 @@ function normalizeAppearance(raw = {}) {
     sockColor: parseColorValue(raw.sockColor, 0xf1f5f9),
     shoeColor: parseColorValue(raw.shoeColor, 0xf8fafc),
     shoeAccentColor: parseColorValue(raw.shoeAccentColor, 0xef4444),
-    sunglasses: Boolean(raw.sunglasses), // ← 追加
-    footJet: Boolean(raw.footJet),       // ← 追加
+    sunglasses: Boolean(raw.sunglasses),
+    footJet: Boolean(raw.footJet),
+    heightCm: THREE.MathUtils.clamp(Number.isFinite(rawHeight) ? rawHeight : 173, 140, 215),
+    build: THREE.MathUtils.clamp(Number.isFinite(rawBuild) ? rawBuild : 1.0, 0.75, 1.45),
+    legSupporter: normalizeLegSupporter(raw.legSupporter),
+    supporterColor: parseColorValue(raw.supporterColor, 0x111827),
+    backName:
+      typeof raw.backName === 'string' && raw.backName.trim()
+        ? raw.backName.trim()
+        : null,
+    backNameColor: raw.backNameColor != null ? parseColorValue(raw.backNameColor, null) : null,
+    faceImage:
+      typeof raw.faceImage === 'string' && raw.faceImage.trim()
+        ? raw.faceImage.trim()
+        : null,
+    faceScale: Number.isFinite(raw.faceScale) ? raw.faceScale : 1.0,
+    faceOffsetY: Number.isFinite(raw.faceOffsetY) ? raw.faceOffsetY : 0.0,
+    faceZoom: Number.isFinite(raw.faceZoom) ? raw.faceZoom : 1.0,
+    faceFeather: raw.faceFeather !== false,
+    hideNoseWithFace: Boolean(raw.hideNoseWithFace),
   };
 }
 
@@ -87,7 +114,7 @@ export class Athlete {
     this.animCycle = Math.random();
     this.action = null;
     this._customJumpElev = 0;
-    this.serveReceiveCrouch = false; // ← 追加
+    this.serveReceiveCrouch = false;
 
     this._syncTransform();
   }
@@ -100,8 +127,15 @@ export class Athlete {
       this.setStats(data.stats);
     }
     if (data.appearance || data.signatureEffect) {
+      const app = data.appearance || {};
       this.setAppearance({
-        ...(data.appearance || {}),
+        ...app,
+        heightCm: app.heightCm ?? 173,
+        build: app.build ?? 1.0,
+        legSupporter: app.legSupporter ?? 'none',
+        supporterColor: app.supporterColor ?? 0x111827,
+        backName: app.backName ?? null,
+        backNameColor: app.backNameColor ?? null,
         sunglasses: Boolean(data.signatureEffect?.sunglasses),
         footJet: Boolean(data.signatureEffect?.footJet),
       });
@@ -114,8 +148,11 @@ export class Athlete {
 
   setAppearance(nextAppearance) {
     this.appearance = normalizeAppearance({ ...this.appearance, ...(nextAppearance || {}) });
-    if (this.model && this.model.root) {
-      this.root.remove(this.model.root);
+    if (this.model) {
+      if (this.model.root) {
+        this.root.remove(this.model.root);
+      }
+      this.model.dispose?.();
     }
     this.model = new AthleteModelAdapter(this.appearance);
     this.root.add(this.model.root);
@@ -237,13 +274,19 @@ export class Athlete {
       (state === ANIM_STATES.SCISSORS || state === ANIM_STATES.ROLLING);
 
     const carryElev = isAirAttack ? Math.max(0.35, this.getTotalJumpElevation()) : 0;
+    const isScissors = state === ANIM_STATES.SCISSORS;
     const impactDuration = options.impactDuration ?? null;
-    const followDuration = options.followDuration ?? null;
+    const rawFollowDuration = options.followDuration ?? null;
+    const followDuration =
+      rawFollowDuration != null
+        ? isScissors
+          ? rawFollowDuration * 1.38
+          : rawFollowDuration
+        : null;
     const totalDuration =
       impactDuration != null && followDuration != null
         ? impactDuration + followDuration
         : Math.max(0.12, duration);
-
     this.action = {
       state,
       duration: Math.max(0.12, totalDuration),
