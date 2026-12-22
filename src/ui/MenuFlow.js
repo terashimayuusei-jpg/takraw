@@ -8,6 +8,8 @@
  *  - result : スポーツ中継フルタイム・スコアボード＆EXP精算画面
  */
 
+import { AuthService } from '../core/AuthService.js';
+
 const SAVE_STORAGE_KEY = 'sepak_takraw_3d_save_v1';
 const STAT_KEYS = ['POW', 'JMP', 'SPD', 'FLX'];
 const ROLES = ['tekong', 'feeder', 'killer'];
@@ -29,6 +31,18 @@ const STAT_META = Object.freeze({
 });
 
 const STAGE_BASE_EXP = Object.freeze([180, 280, 380, 500, 640, 850, 1200]);
+const SURVIVAL_REWARD_MILESTONES = Object.freeze([4, 6, 8, 10, 12, 14, 16]);
+const SURVIVAL_MILESTONE_BONUS_EXP = Object.freeze({
+  4: 200,
+  6: 250,
+  8: 300,
+  10: 400,
+  12: 600,
+  14: 800,
+  16: 1000,
+});
+const SURVIVAL_MAX_MULT_BONUS = 3.0; // 最大 ×4.0（16連勝到達時）
+const SURVIVAL_MULT_STEP = 0.2;
 
 const TITLES = Object.freeze([
   // 初期・通算勝利（連勝モード含む）
@@ -279,6 +293,7 @@ export class MenuFlow {
     onLineupChanged = null,
     onReturnToMenu = null,
     onScreenChanged = null,
+    onAuthChanged = null,
     getMatchSnapshot = null,
   }) {
     this.characters = characters;
@@ -290,8 +305,19 @@ export class MenuFlow {
     this.onLineupChanged = onLineupChanged;
     this.onReturnToMenu = onReturnToMenu;
     this.onScreenChanged = onScreenChanged;
+    this.onAuthChanged = onAuthChanged;
     this.getMatchSnapshot = getMatchSnapshot;
 
+    this.auth = new AuthService({
+      onSyncError: (msg, { status } = {}) => {
+        if (status === 401) {
+          this._syncAfterAuthChange(this._loadGuestSave(), { pushToRemote: false });
+          this.showToast('セッションが切れました。再ログインしてください。', '#FF4D4F');
+        } else {
+          this.showToast(msg, '#E8B931');
+        }
+      },
+    });
     this.saveData = this._loadSave();
     this.currentScreen = 'title';
     this.selectedStageIndex = Math.min(
@@ -307,6 +333,14 @@ export class MenuFlow {
     this._injectStyles();
     this._mountDOM();
     this.showScreen('title');
+    this._hydrateRemoteSession();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && this.currentScreen !== 'playing') {
+          void this._hydrateRemoteSession();
+        }
+      });
+    }
   }
 
   /* ========================================================================
@@ -362,109 +396,133 @@ export class MenuFlow {
     };
   }
 
-  _loadSave() {
+  _normalizeSaveData(parsed) {
     const fallback = this._createDefaultSave();
+    if (!parsed || typeof parsed !== 'object') return fallback;
+
+    const unlockedSet = new Set([
+      ...fallback.unlockedCharacterIds,
+      ...(Array.isArray(parsed.unlockedCharacterIds) ? parsed.unlockedCharacterIds : []),
+    ]);
+    const bestStreakForUnlock = Math.max(0, Number(parsed.bestSurvivalStreak) || 0);
+    for (const ch of this.characters) {
+      if (
+        ch.unlockCondition?.type === 'survival_streak' &&
+        bestStreakForUnlock >= (Number(ch.unlockCondition.value) || Infinity)
+      ) {
+        unlockedSet.add(ch.id);
+      }
+    }
+    const validUnlocked = [...unlockedSet].filter((id) => this.charMap.has(id));
+
+    const lineup = { ...fallback.lineup };
+    for (const role of ROLES) {
+      const candidateId = parsed.lineup?.[role];
+      const char = this.charMap.get(candidateId);
+      if (char && char.role === role && unlockedSet.has(candidateId)) {
+        lineup[role] = candidateId;
+      }
+    }
+
+    const clearedStageIds = Array.isArray(parsed.clearedStageIds)
+      ? parsed.clearedStageIds.filter((id) => this.stageMap.has(id))
+      : [];
+
+    const maxIdx = Math.max(0, this.stages.length - 1);
+    const highestUnlockedStageIndex = Math.max(
+      0,
+      Math.min(
+        maxIdx,
+        Number.isFinite(parsed.highestUnlockedStageIndex)
+          ? parsed.highestUnlockedStageIndex
+          : 0
+      )
+    );
+
+    const statUpgrades = {};
+    if (parsed.statUpgrades && typeof parsed.statUpgrades === 'object') {
+      for (const [cid, ups] of Object.entries(parsed.statUpgrades)) {
+        if (!this.charMap.has(cid) || !ups || typeof ups !== 'object') continue;
+        statUpgrades[cid] = {
+          POW: Math.max(0, Number(ups.POW) || 0),
+          JMP: Math.max(0, Number(ups.JMP) || 0),
+          SPD: Math.max(0, Number(ups.SPD) || 0),
+          FLX: Math.max(
+            0,
+            Number(ups.FLX) ||
+              Math.round(((Number(ups.TEC) || 0) + (Number(ups.SRV) || 0)) * 0.5)
+          ),
+        };
+      }
+    }
+
+    return {
+      version: 2,
+      exp: Math.max(0, Math.floor(Number(parsed.exp) || 0)),
+      highestUnlockedStageIndex,
+      clearedStageIds,
+      unlockedCharacterIds: validUnlocked,
+      lineup,
+      statUpgrades,
+      customUniform: {
+        ...fallback.customUniform,
+        ...(parsed.customUniform && typeof parsed.customUniform === 'object'
+          ? parsed.customUniform
+          : {}),
+      },
+      unlockedTitleIds:
+        Array.isArray(parsed.unlockedTitleIds) && parsed.unlockedTitleIds.length
+          ? [...new Set(['cyber_rookie', ...parsed.unlockedTitleIds])]
+          : ['cyber_rookie'],
+      equippedTitleId:
+        typeof parsed.equippedTitleId === 'string' &&
+        TITLES.some((t) => t.id === parsed.equippedTitleId)
+          ? parsed.equippedTitleId
+          : 'cyber_rookie',
+      careerStats: {
+        rolling: Math.max(0, Number(parsed.careerStats?.rolling) || 0),
+        scissors: Math.max(0, Number(parsed.careerStats?.scissors) || 0),
+        block: Math.max(0, Number(parsed.careerStats?.block) || 0),
+        ace: Math.max(0, Number(parsed.careerStats?.ace) || 0),
+      },
+      bestSurvivalStreak: Math.max(0, Number(parsed.bestSurvivalStreak) || 0),
+      records: {
+        wins: Math.max(0, Number(parsed.records?.wins) || 0),
+        losses: Math.max(0, Number(parsed.records?.losses) || 0),
+      },
+      shutoutStageIds: Array.isArray(parsed.shutoutStageIds)
+        ? parsed.shutoutStageIds.filter((id) => this.stageMap.has(id))
+        : [],
+      online: {
+        matches: Math.max(0, Number(parsed.online?.matches) || 0),
+        wins: Math.max(0, Number(parsed.online?.wins) || 0),
+      },
+    };
+  }
+
+  _loadGuestSave() {
     try {
       const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
-      if (!raw) return fallback;
-      const parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== 'object') return fallback;
-
-      const unlockedSet = new Set([
-        ...fallback.unlockedCharacterIds,
-        ...(Array.isArray(parsed.unlockedCharacterIds) ? parsed.unlockedCharacterIds : []),
-      ]);
-      const validUnlocked = [...unlockedSet].filter((id) => this.charMap.has(id));
-
-      const lineup = { ...fallback.lineup };
-      for (const role of ROLES) {
-        const candidateId = parsed.lineup?.[role];
-        const char = this.charMap.get(candidateId);
-        if (char && char.role === role && unlockedSet.has(candidateId)) {
-          lineup[role] = candidateId;
-        }
-      }
-
-      const clearedStageIds = Array.isArray(parsed.clearedStageIds)
-        ? parsed.clearedStageIds.filter((id) => this.stageMap.has(id))
-        : [];
-
-      const maxIdx = Math.max(0, this.stages.length - 1);
-      const highestUnlockedStageIndex = Math.max(
-        0,
-        Math.min(
-          maxIdx,
-          Number.isFinite(parsed.highestUnlockedStageIndex)
-            ? parsed.highestUnlockedStageIndex
-            : 0
-        )
-      );
-
-      const statUpgrades = {};
-      if (parsed.statUpgrades && typeof parsed.statUpgrades === 'object') {
-        for (const [cid, ups] of Object.entries(parsed.statUpgrades)) {
-          if (!this.charMap.has(cid) || !ups || typeof ups !== 'object') continue;
-          statUpgrades[cid] = {
-            POW: Math.max(0, Number(ups.POW) || 0),
-            JMP: Math.max(0, Number(ups.JMP) || 0),
-            SPD: Math.max(0, Number(ups.SPD) || 0),
-            FLX: Math.max(
-              0,
-              Number(ups.FLX) ||
-                Math.round(((Number(ups.TEC) || 0) + (Number(ups.SRV) || 0)) * 0.5)
-            ),
-          };
-        }
-      }
-
-      return {
-        version: 2,
-        exp: Math.max(0, Math.floor(Number(parsed.exp) || 0)),
-        highestUnlockedStageIndex,
-        clearedStageIds,
-        unlockedCharacterIds: validUnlocked,
-        lineup,
-        statUpgrades,
-        customUniform: {
-       ...fallback.customUniform,
-       ...(parsed.customUniform && typeof parsed.customUniform === 'object'
-         ? parsed.customUniform
-         : {}),
-     },
-     unlockedTitleIds:
-       Array.isArray(parsed.unlockedTitleIds) && parsed.unlockedTitleIds.length
-         ? [...new Set(['cyber_rookie', ...parsed.unlockedTitleIds])]
-         : ['cyber_rookie'],
-     equippedTitleId:
-       typeof parsed.equippedTitleId === 'string' &&
-       TITLES.some((t) => t.id === parsed.equippedTitleId)
-         ? parsed.equippedTitleId
-         : 'cyber_rookie',
-     careerStats: {
-       rolling: Math.max(0, Number(parsed.careerStats?.rolling) || 0),
-       scissors: Math.max(0, Number(parsed.careerStats?.scissors) || 0),
-       block: Math.max(0, Number(parsed.careerStats?.block) || 0),
-       ace: Math.max(0, Number(parsed.careerStats?.ace) || 0),
-     },
-     bestSurvivalStreak: Math.max(0, Number(parsed.bestSurvivalStreak) || 0),
-     records: {
-       wins: Math.max(0, Number(parsed.records?.wins) || 0),
-       losses: Math.max(0, Number(parsed.records?.losses) || 0),
-     },
-     shutoutStageIds: Array.isArray(parsed.shutoutStageIds)
-       ? parsed.shutoutStageIds.filter((id) => this.stageMap.has(id))
-       : [],
-     online: {
-       matches: Math.max(0, Number(parsed.online?.matches) || 0),
-       wins: Math.max(0, Number(parsed.online?.wins) || 0),
-     },
-      };
+      if (!raw) return this._createDefaultSave();
+      return this._normalizeSaveData(JSON.parse(raw));
     } catch {
-      return fallback;
+      return this._createDefaultSave();
     }
   }
 
-  _persistSave() {
+  _loadSave() {
+    if (this.auth?.isLoggedIn()) {
+      const accountSave = this.auth.getCurrentAccountSaveData();
+      return accountSave ? this._normalizeSaveData(accountSave) : this._createDefaultSave();
+    }
+    return this._loadGuestSave();
+  }
+
+  _persistSave({ immediate = false } = {}) {
+    if (this.auth?.isLoggedIn()) {
+      this.auth.saveCurrentAccountData(this.saveData, { immediate });
+      return;
+    }
     try {
       window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(this.saveData));
     } catch {
@@ -472,16 +530,137 @@ export class MenuFlow {
     }
   }
 
+  async _hydrateRemoteSession({ notify = false } = {}) {
+    if (!this.auth?.isRemoteMode() || !this.auth.isLoggedIn()) return;
+    if (this.auth.hasPendingRemoteSave()) return;
+
+    const res = await this.auth.syncFromServer();
+    if (res.skipped) return;
+
+    if (res.sessionExpired) {
+      this._syncAfterAuthChange(this._loadGuestSave(), { pushToRemote: false });
+      this.showToast('セッションが切れました。再ログインしてください。', '#FF4D4F');
+      return;
+    }
+
+    if (!res.ok) {
+      if (notify) this.showToast(res.error || '同期に失敗しました。', '#E8B931');
+      return;
+    }
+
+    if (res.rawSaveData) {
+      this._syncAfterAuthChange(res.rawSaveData, { pushToRemote: false });
+    }
+    if (notify) this.showToast('クラウドの最新データを同期しました。', '#C6F91F');
+  }
+
+  _syncAfterAuthChange(nextSaveData, { pushToRemote = true, immediate = false } = {}) {
+    this.saveData = this._normalizeSaveData(nextSaveData);
+    this.pendingDeltas = this._emptyStatBlock();
+    this.currentSurvivalStreak = 0;
+    this.selectedStageIndex = Math.min(
+      this.saveData.highestUnlockedStageIndex,
+      Math.max(0, this.stages.length - 1)
+    );
+    if (pushToRemote) {
+      this._persistSave({ immediate });
+    } else {
+      this.auth.updateLocalSessionCache(this.saveData);
+    }
+    if (this.onLineupChanged) {
+      this.onLineupChanged(this.getActiveLineupCharacters());
+    }
+    if (this.onAuthChanged) {
+      this.onAuthChanged(this.getAuthProfile());
+    }
+    this._renderCurrentScreen();
+  }
+
+  _hasMeaningfulGuestProgress(saveData) {
+    if (!saveData) return false;
+    return (
+      (saveData.records?.wins || 0) > 0 ||
+      (saveData.records?.losses || 0) > 0 ||
+      (saveData.bestSurvivalStreak || 0) > 0 ||
+      (saveData.clearedStageIds?.length || 0) > 0 ||
+      (saveData.exp || 0) !== INITIAL_BONUS_EXP ||
+      Object.keys(saveData.statUpgrades || {}).length > 0
+    );
+  }
+
+  _mergeSaveData(accountSave, guestSave) {
+    const base = this._normalizeSaveData(accountSave);
+    const guest = this._normalizeSaveData(guestSave);
+
+    const mergedUpgrades = { ...base.statUpgrades };
+    for (const [cid, ups] of Object.entries(guest.statUpgrades || {})) {
+      const cur = mergedUpgrades[cid] || this._emptyStatBlock();
+      mergedUpgrades[cid] = {
+        POW: Math.max(cur.POW || 0, ups.POW || 0),
+        JMP: Math.max(cur.JMP || 0, ups.JMP || 0),
+        SPD: Math.max(cur.SPD || 0, ups.SPD || 0),
+        FLX: Math.max(cur.FLX || 0, ups.FLX || 0),
+      };
+    }
+
+    return this._normalizeSaveData({
+      ...base,
+      exp: Math.max(base.exp || 0, guest.exp || 0),
+      highestUnlockedStageIndex: Math.max(
+        base.highestUnlockedStageIndex || 0,
+        guest.highestUnlockedStageIndex || 0
+      ),
+      clearedStageIds: [...new Set([...(base.clearedStageIds || []), ...(guest.clearedStageIds || [])])],
+      unlockedCharacterIds: [
+        ...new Set([...(base.unlockedCharacterIds || []), ...(guest.unlockedCharacterIds || [])]),
+      ],
+      unlockedTitleIds: [
+        ...new Set([...(base.unlockedTitleIds || []), ...(guest.unlockedTitleIds || [])]),
+      ],
+      shutoutStageIds: [
+        ...new Set([...(base.shutoutStageIds || []), ...(guest.shutoutStageIds || [])]),
+      ],
+      statUpgrades: mergedUpgrades,
+      careerStats: {
+        rolling: Math.max(base.careerStats?.rolling || 0, guest.careerStats?.rolling || 0),
+        scissors: Math.max(base.careerStats?.scissors || 0, guest.careerStats?.scissors || 0),
+        block: Math.max(base.careerStats?.block || 0, guest.careerStats?.block || 0),
+        ace: Math.max(base.careerStats?.ace || 0, guest.careerStats?.ace || 0),
+      },
+      records: {
+        wins: Math.max(base.records?.wins || 0, guest.records?.wins || 0),
+        losses: Math.max(base.records?.losses || 0, guest.records?.losses || 0),
+      },
+      online: {
+        matches: Math.max(base.online?.matches || 0, guest.online?.matches || 0),
+        wins: Math.max(base.online?.wins || 0, guest.online?.wins || 0),
+      },
+      bestSurvivalStreak: Math.max(base.bestSurvivalStreak || 0, guest.bestSurvivalStreak || 0),
+    });
+  }
+
+  getAuthProfile() {
+    const account = this.auth?.getCurrentAccount() || null;
+    return {
+      isLoggedIn: Boolean(account),
+      playerName: account?.playerName || 'GUEST',
+      hasRecoveryEmail: Boolean(account?.hasRecoveryEmail),
+      recoveryEmail: account?.recoveryEmail || '',
+    };
+  }
+
   resetSaveData() {
-    try {
-      window.localStorage.removeItem(SAVE_STORAGE_KEY);
-    } catch {
-      // ignore
+    if (!this.auth?.isLoggedIn()) {
+      try {
+        window.localStorage.removeItem(SAVE_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
     }
     this.saveData = this._createDefaultSave();
     this.selectedStageIndex = 0;
     this.pendingDeltas = this._emptyStatBlock();
-    this._persistSave();
+    this._persistSave({ immediate: true });
     if (this.onLineupChanged) {
       this.onLineupChanged(this.getActiveLineupCharacters());
     }
@@ -646,13 +825,59 @@ export class MenuFlow {
     return this.stages[index] || this.stages[0] || null;
   }
 
+  _getSurvivalMultiplier(streakBeforeWin = 0) {
+    return +(
+      1 + Math.min(SURVIVAL_MAX_MULT_BONUS, Math.max(0, streakBeforeWin) * SURVIVAL_MULT_STEP)
+    ).toFixed(1);
+  }
+
+  _getSurvivalMilestoneEntries() {
+    return SURVIVAL_REWARD_MILESTONES.map((streak) => {
+      const character =
+        this.characters.find(
+          (c) =>
+            c.unlockCondition?.type === 'survival_streak' &&
+            Number(c.unlockCondition.value) === streak
+        ) || null;
+      return {
+        streak,
+        bonusExp: SURVIVAL_MILESTONE_BONUS_EXP[streak] || 0,
+        character,
+      };
+    });
+  }
+
+  _getNextSurvivalMilestone(currentStreak = 0) {
+    return (
+      this._getSurvivalMilestoneEntries().find((m) => m.streak > currentStreak) || null
+    );
+  }
+
+  _unlockEligibleSurvivalCharacters(bestStreak = this.saveData.bestSurvivalStreak || 0) {
+    const unlocked = [];
+    for (const ch of this.characters) {
+      if (ch.unlockCondition?.type !== 'survival_streak') continue;
+      if (this.saveData.unlockedCharacterIds.includes(ch.id)) continue;
+      const req = Number(ch.unlockCondition.value) || Infinity;
+      if (bestStreak >= req) {
+        this.saveData.unlockedCharacterIds.push(ch.id);
+        unlocked.push(ch);
+      }
+    }
+    return unlocked;
+  }
+
   _createSurvivalStage(streak = 0) {
     const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
-    const baseStage = pickRandom(this.stages.filter((s) => s.id !== 'stage_7_alien')) || this.stages[0];
+    const stagePool =
+      streak >= 12
+        ? this.stages
+        : this.stages.filter((s) => s.id !== 'stage_7_alien');
+    const baseStage = pickRandom(stagePool.length ? stagePool : this.stages) || this.stages[0];
 
-    // 連勝数に応じてステータスを 55〜99 へ段階的に引き上げ
-    const statMin = Math.min(92, 52 + streak * 5);
-    const statMax = Math.min(99, 64 + streak * 5);
+    // 1〜16戦目にかけて段階的に強化（1戦目:52-64 / 8戦目:71-81 / 12戦目:82-91 / 16戦目以降:93-100）
+    const statMin = Math.min(93, Math.round(52 + streak * 2.75));
+    const statMax = Math.min(100, Math.round(64 + streak * 2.45));
     const randStat = () =>
       Math.floor(statMin + Math.random() * Math.max(1, statMax - statMin + 1));
 
@@ -670,9 +895,11 @@ export class MenuFlow {
       };
     };
 
-    // 連勝数に応じてAIを段階強化（0連勝=入門、8連勝以降=王者級）
-    const level = Math.min(1, streak / 8);
+    // AI精度も0連勝(入門)〜15連勝以降(宇宙級・16戦目)で滑らかに上昇
+    const level = Math.min(1, Math.pow(Math.max(0, streak) / 15, 0.92));
     const lerp = (a, b, t) => +(a + (b - a) * t).toFixed(3);
+    const mult = this._getSurvivalMultiplier(streak);
+    const milestoneBonus = SURVIVAL_MILESTONE_BONUS_EXP[streak + 1] || 0;
 
     return {
       id: `survival_${streak + 1}`,
@@ -685,8 +912,10 @@ export class MenuFlow {
       name: `SURVIVAL #${streak + 1}`,
       nameJa: `連勝チャレンジ 第${streak + 1}戦`,
       teamName: `CYBER MIX #${streak + 1}`,
-      styleTag: `連勝ボーナス ×${(1 + Math.min(1.5, streak * 0.2)).toFixed(1)}`,
-      difficulty: Math.min(6, 1 + Math.floor(streak / 2)),
+      styleTag: milestoneBonus
+        ? `EXP ×${mult.toFixed(1)} / 節目 +${milestoneBonus}`
+        : `連勝ボーナス ×${mult.toFixed(1)}`,
+      difficulty: Math.min(6, 1 + Math.floor(streak / 3)),
       uniform: baseStage.uniform,
       roster: {
         tekong: buildMember('tekong'),
@@ -695,20 +924,20 @@ export class MenuFlow {
       },
       aiProfile: {
         name: `SURVIVAL LV.${streak + 1}`,
-        reactionDelay: lerp(0.42, 0.1, level),
-        moveSpeedScale: lerp(0.66, 0.97, level),
-        receiveReach: lerp(1.25, 1.74, level),
-        receiveMissRate: lerp(0.28, 0.04, level),
+        reactionDelay: lerp(0.42, 0.08, level),
+        moveSpeedScale: lerp(0.66, 0.99, level),
+        receiveReach: lerp(1.25, 1.78, level),
+        receiveMissRate: lerp(0.28, 0.03, level),
         highTossPreference: 0.8,
-        openSpaceAwareness: lerp(0.3, 0.92, level),
-        attackWeights: { rolling: lerp(0.3, 0.6, level), scissors: lerp(0.7, 0.4, level) },
-        attackErrorRate: lerp(0.16, 0.02, level),
-        blockReadSkill: lerp(0.28, 0.9, level),
-        blockReactionDelay: lerp(0.4, 0.1, level),
-        blockJumpTimingSkill: lerp(0.32, 0.9, level),
-        servePowerRange: [lerp(0.5, 0.86, level), lerp(0.68, 1.0, level)],
-        serveAimSkill: lerp(0.3, 0.9, level),
-        serveWaitDelay: lerp(1.05, 0.7, level),
+        openSpaceAwareness: lerp(0.28, 0.94, level),
+        attackWeights: { rolling: lerp(0.28, 0.62, level), scissors: lerp(0.72, 0.38, level) },
+        attackErrorRate: lerp(0.17, 0.02, level),
+        blockReadSkill: lerp(0.26, 0.92, level),
+        blockReactionDelay: lerp(0.42, 0.09, level),
+        blockJumpTimingSkill: lerp(0.3, 0.92, level),
+        servePowerRange: [lerp(0.48, 0.88, level), lerp(0.66, 1.0, level)],
+        serveAimSkill: lerp(0.28, 0.92, level),
+        serveWaitDelay: lerp(1.06, 0.66, level),
       },
     };
   }
@@ -790,6 +1019,7 @@ export class MenuFlow {
     let techBonus = 0;
     let firstClearBonus = 0;
     let straightBonus = 0;
+    let survivalMilestoneBonus = 0;
     let newlyUnlockedStage = null;
     const newlyUnlockedChars = [];
     const cs = this.saveData.careerStats;
@@ -811,18 +1041,24 @@ export class MenuFlow {
           this.saveData.bestSurvivalStreak = survivalStreakAfter;
           isNewBestStreak = true;
         }
-        const mult = 1 + Math.min(1.5, (survivalStreakAfter - 1) * 0.2);
+        const mult = this._getSurvivalMultiplier(survivalStreakAfter - 1);
         earnedBase = Math.round(160 * mult);
+        survivalMilestoneBonus = SURVIVAL_MILESTONE_BONUS_EXP[survivalStreakAfter] || 0;
         techBonus =
           (pStats.rolling || 0) * 18 +
           (pStats.scissors || 0) * 14 +
           (pStats.block || 0) * 22 +
           (pStats.ace || 0) * 20;
+
+        const unlockedBySurvival = this._unlockEligibleSurvivalCharacters(
+          this.saveData.bestSurvivalStreak
+        );
+        newlyUnlockedChars.push(...unlockedBySurvival);
       } else {
         this.saveData.records.losses += 1;
         survivalStreakAfter = this.currentSurvivalStreak;
         this.currentSurvivalStreak = 0;
-        earnedBase = 40;
+        earnedBase = 40 + Math.min(200, survivalStreakAfter * 12);
         techBonus = (pStats.points || 0) * 4;
       }
     } else if (isWin) {
@@ -868,15 +1104,16 @@ export class MenuFlow {
       techBonus = (pStats.points || 0) * 3;
     }
 
-    const totalExp = earnedBase + techBonus + firstClearBonus + straightBonus;
+    const totalExp =
+      earnedBase + techBonus + firstClearBonus + straightBonus + survivalMilestoneBonus;
     const totalConceded = (snapshot.setHistory || []).reduce(
-  (sum, s) => sum + (s.opponent || 0),
+      (sum, s) => sum + (s.opponent || 0),
       0
     );
     const newlyUnlockedTitles = this._evaluateTitles({ stage, isWin, totalConceded });
 
     this.saveData.exp += totalExp;
-    this._persistSave();
+    this._persistSave({ immediate: true });
 
     const nextStage =
       stageIdx + 1 < this.stages.length &&
@@ -895,6 +1132,7 @@ export class MenuFlow {
         techBonus,
         firstClearBonus,
         straightBonus,
+        survivalMilestoneBonus,
         totalExp,
         newBalance: this.saveData.exp,
       },
@@ -1219,6 +1457,634 @@ export class MenuFlow {
     renderModal();
   }
 
+  _showAuthModal(initialTab = 'login') {
+    const isRemote = this.auth.isRemoteMode();
+    let tab = initialTab;
+    let recoverStep = 'request'; // 'request' | 'confirm'
+    let feedback = null;
+    let isBusy = false;
+
+    const guestSnapshot = this._loadGuestSave();
+    const hasGuestProgress = this._hasMeaningfulGuestProgress(guestSnapshot);
+
+    const draft = {
+      playerName: '',
+      playerId: '',
+      recoveryEmail: '',
+      recoveryIdentifier: '',
+      resetCode: '',
+      newPlayerId: '',
+      carryOverGuest: hasGuestProgress,
+    };
+    const escapeHtml = (s) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const renderModal = () => {
+      const feedbackHtml = feedback
+        ? `<div class="st-auth-msg is-${feedback.type}">${escapeHtml(feedback.text)}</div>`
+        : '';
+
+      let bodyHtml = '';
+      if (tab === 'login') {
+        bodyHtml = `
+          <form class="st-auth-form" data-auth-form="login">
+            <label class="st-auth-field">
+              <span>プレイヤー名</span>
+              <input type="text" name="playerName" maxlength="16" placeholder="例: KENTO" value="${escapeHtml(draft.playerName)}" autocomplete="username" required />
+            </label>
+            <label class="st-auth-field">
+              <span>4桁のID</span>
+              <input type="password" name="playerId" inputmode="numeric" maxlength="4" placeholder="0000" value="${escapeHtml(draft.playerId)}" autocomplete="current-password" required />
+            </label>
+            ${feedbackHtml}
+            <div class="st-auth-sub-links">
+              <button type="button" class="st-auth-text-link" data-switch-tab="recover">IDを忘れた方はこちら</button>
+              <button type="button" class="st-auth-text-link" data-action="guest-close">ゲストのまま続ける</button>
+            </div>
+            <div class="st-modal-actions">
+              <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="close">閉じる</button>
+              <button type="submit" class="st-btn st-btn-volt st-btn-sm" ${isBusy ? 'disabled' : ''}>ログイン</button>
+            </div>
+          </form>
+        `;
+      } else if (tab === 'register') {
+        bodyHtml = `
+          <form class="st-auth-form" data-auth-form="register">
+            <label class="st-auth-field">
+              <span>プレイヤー名（1〜16文字）</span>
+              <input type="text" name="playerName" maxlength="16" placeholder="例: KENTO" value="${escapeHtml(draft.playerName)}" autocomplete="username" required />
+            </label>
+            <label class="st-auth-field">
+              <span>4桁のID（半角数字4桁）</span>
+              <input type="text" name="playerId" inputmode="numeric" maxlength="4" placeholder="例: 1234" value="${escapeHtml(draft.playerId)}" required />
+            </label>
+            <label class="st-auth-field">
+              <span>ID忘却時の送信用メールアドレス（任意）</span>
+              <input type="email" name="recoveryEmail" placeholder="example@mail.com" value="${escapeHtml(draft.recoveryEmail)}" autocomplete="email" />
+            </label>
+            ${
+              hasGuestProgress
+                ? `
+              <label class="st-auth-checkbox">
+                <input type="checkbox" name="carryOverGuest" ${draft.carryOverGuest ? 'checked' : ''} />
+                <span>現在のゲスト記録（BEST ${guestSnapshot.bestSurvivalStreak || 0}連勝 / ${guestSnapshot.records?.wins || 0}勝）を引き継ぐ</span>
+              </label>`
+                : ''
+            }
+            ${feedbackHtml}
+            <div class="st-modal-actions">
+              <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="close">閉じる</button>
+              <button type="submit" class="st-btn st-btn-volt st-btn-sm" ${isBusy ? 'disabled' : ''}>登録して開始</button>
+            </div>
+          </form>
+        `;
+      } else if (isRemote && recoverStep === 'confirm') {
+        bodyHtml = `
+          <form class="st-auth-form" data-auth-form="recover-confirm">
+            <p class="st-auth-note">登録メールに届いた6桁のコードと、新しく設定する4桁のIDを入力してください。</p>
+            <label class="st-auth-field">
+              <span>プレイヤー名 または 登録メールアドレス</span>
+              <input type="text" name="recoveryIdentifier" value="${escapeHtml(draft.recoveryIdentifier)}" required />
+            </label>
+            <label class="st-auth-field">
+              <span>メールの6桁コード</span>
+              <input type="text" name="resetCode" inputmode="numeric" maxlength="6" placeholder="123456" value="${escapeHtml(draft.resetCode)}" required />
+            </label>
+            <label class="st-auth-field">
+              <span>新しい4桁ID（半角数字4桁）</span>
+              <input type="password" name="newPlayerId" inputmode="numeric" maxlength="4" placeholder="0000" value="${escapeHtml(draft.newPlayerId)}" required />
+            </label>
+            ${feedbackHtml}
+            <div class="st-auth-sub-links">
+              <button type="button" class="st-auth-text-link" data-recover-step="request">コードを再送信する</button>
+              <button type="button" class="st-auth-text-link" data-switch-tab="login">ログインへ戻る</button>
+            </div>
+            <div class="st-modal-actions">
+              <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="close">閉じる</button>
+              <button type="submit" class="st-btn st-btn-volt st-btn-sm" ${isBusy ? 'disabled' : ''}>IDを再設定</button>
+            </div>
+          </form>
+        `;
+      } else {
+        bodyHtml = `
+          <form class="st-auth-form" data-auth-form="recover">
+            <p class="st-auth-note">${
+              isRemote
+                ? '登録メール宛に6桁の再設定コードを送信します（有効期限15分）。'
+                : '登録時にメールアドレスを設定したアカウントのみ、ID確認用の送信処理を実行できます。'
+            }</p>
+            <label class="st-auth-field">
+              <span>プレイヤー名 または 登録メールアドレス</span>
+              <input type="text" name="recoveryIdentifier" placeholder="例: KENTO / example@mail.com" value="${escapeHtml(draft.recoveryIdentifier)}" required />
+            </label>
+            ${feedbackHtml}
+            <div class="st-auth-sub-links">
+              ${
+                isRemote
+                  ? `<button type="button" class="st-auth-text-link" data-recover-step="confirm">すでにコードをお持ちの方</button>`
+                  : `<button type="button" class="st-auth-text-link" data-switch-tab="login">ログイン画面に戻る</button>`
+              }
+            </div>
+            <div class="st-modal-actions">
+              <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="close">閉じる</button>
+              <button type="submit" class="st-btn st-btn-gold st-btn-sm" ${isBusy ? 'disabled' : ''}>${
+                isRemote ? 'コード送信' : '送信'
+              }</button>
+            </div>
+          </form>
+        `;
+      }
+
+      this.modalEl.innerHTML = `
+        <div class="st-modal-card st-controls-card st-auth-card">
+          <div class="st-modal-kicker" style="color:#E8B931">PLAYER ACCOUNT // OPTIONAL LOGIN</div>
+          <div class="st-modal-title">${
+            tab === 'login' ? 'ログイン' : tab === 'register' ? 'アカウント登録' : 'IDを忘れた場合'
+          }</div>
+          <div class="st-auth-tabs">
+            <button type="button" class="st-auth-tab ${tab === 'login' ? 'is-active' : ''}" data-switch-tab="login">ログイン</button>
+            <button type="button" class="st-auth-tab ${tab === 'register' ? 'is-active' : ''}" data-switch-tab="register">新規登録</button>
+            <button type="button" class="st-auth-tab ${tab === 'recover' ? 'is-active' : ''}" data-switch-tab="recover">ID確認</button>
+          </div>
+          ${bodyHtml}
+        </div>
+      `;
+
+      const closeModal = () => this.modalEl.classList.add('is-hidden');
+      this.modalEl.querySelectorAll('[data-action="close"], [data-action="guest-close"]').forEach((btn) => {
+        btn.onclick = closeModal;
+      });
+
+      const syncDraftFromInputs = () => {
+        const form = this.modalEl.querySelector('[data-auth-form]');
+        if (!form) return;
+        if (form.playerName) draft.playerName = form.playerName.value;
+        if (form.playerId) draft.playerId = form.playerId.value;
+        if (form.recoveryEmail) draft.recoveryEmail = form.recoveryEmail.value;
+        if (form.recoveryIdentifier) draft.recoveryIdentifier = form.recoveryIdentifier.value;
+        if (form.resetCode) draft.resetCode = form.resetCode.value;
+        if (form.newPlayerId) draft.newPlayerId = form.newPlayerId.value;
+        if (form.carryOverGuest) draft.carryOverGuest = form.carryOverGuest.checked;
+      };
+
+      this.modalEl.querySelectorAll('[data-switch-tab]').forEach((btn) => {
+        btn.onclick = () => {
+          syncDraftFromInputs();
+          tab = btn.dataset.switchTab;
+          feedback = null;
+          renderModal();
+        };
+      });
+
+      this.modalEl.querySelectorAll('[data-recover-step]').forEach((btn) => {
+        btn.onclick = () => {
+          syncDraftFromInputs();
+          recoverStep = btn.dataset.recoverStep;
+          feedback = null;
+          renderModal();
+        };
+      });
+
+      const formEl = this.modalEl.querySelector('[data-auth-form]');
+      if (!formEl) return;
+
+      formEl.onsubmit = async (e) => {
+        e.preventDefault();
+        if (isBusy) return;
+        syncDraftFromInputs();
+        isBusy = true;
+        feedback = null;
+        renderModal();
+
+        if (tab === 'login') {
+          const res = await this.auth.login({
+            playerName: draft.playerName,
+            playerId: draft.playerId,
+          });
+          isBusy = false;
+          if (!res.ok) {
+            feedback = { type: 'error', text: res.error };
+            renderModal();
+            return;
+          }
+
+          if (hasGuestProgress) {
+            this._showGuestMergeModal(res.account, res.rawSaveData, guestSnapshot);
+          } else {
+            this._syncAfterAuthChange(res.rawSaveData || this._createDefaultSave(), {
+              pushToRemote: false,
+            });
+            closeModal();
+            this.showToast(`LOGIN: ${res.account.playerName}`, '#C6F91F');
+          }
+          return;
+        }
+
+        if (tab === 'register') {
+          const initialSave = draft.carryOverGuest ? guestSnapshot : this._createDefaultSave();
+          const res = await this.auth.register({
+            playerName: draft.playerName,
+            playerId: draft.playerId,
+            recoveryEmail: draft.recoveryEmail,
+            initialSaveData: initialSave,
+          });
+          isBusy = false;
+          if (!res.ok) {
+            feedback = { type: 'error', text: res.error };
+            renderModal();
+            return;
+          }
+          this._syncAfterAuthChange(res.rawSaveData || initialSave, { pushToRemote: false });
+          closeModal();
+          this.showToast(`REGISTERED: ${res.account.playerName}`, '#C6F91F');
+          return;
+        }
+
+        if (tab === 'recover') {
+          if (isRemote && recoverStep === 'confirm') {
+            const res = await this.auth.confirmIdReset({
+              identifier: draft.recoveryIdentifier,
+              code: draft.resetCode,
+              newPlayerId: draft.newPlayerId,
+            });
+            isBusy = false;
+            if (res.ok) {
+              draft.playerId = '';
+              draft.resetCode = '';
+              draft.newPlayerId = '';
+              tab = 'login';
+              recoverStep = 'request';
+              feedback = { type: 'success', text: res.message };
+            } else {
+              feedback = { type: 'error', text: res.error };
+            }
+            renderModal();
+            return;
+          }
+
+          const res = await this.auth.requestIdReset(draft.recoveryIdentifier);
+          isBusy = false;
+          feedback = {
+            type: res.ok ? 'success' : 'error',
+            text: res.ok ? res.message : res.error,
+          };
+          if (res.ok && isRemote) {
+            recoverStep = 'confirm';
+          }
+          renderModal();
+        }
+      };
+    };
+
+    this.modalEl.classList.remove('is-hidden');
+    renderModal();
+  }
+
+  _showGuestMergeModal(account, rawAccountSave, guestSave) {
+    const accountSave = rawAccountSave
+      ? this._normalizeSaveData(rawAccountSave)
+      : this._createDefaultSave();
+
+    this.modalEl.innerHTML = `
+      <div class="st-modal-card st-controls-card st-auth-card">
+        <div class="st-modal-kicker" style="color:#C6F91F">GUEST DATA DETECTED</div>
+        <div class="st-modal-title">ゲスト記録の引き継ぎ</div>
+        <div class="st-modal-desc">
+          ゲストプレイの進行・記録が見つかりました。<strong>${account.playerName}</strong> のデータと統合しますか？
+        </div>
+        <div class="st-auth-compare">
+          <div class="st-auth-compare-box">
+            <span>GUEST</span>
+            <strong>BEST ${guestSave.bestSurvivalStreak || 0}連勝</strong>
+            <small>${guestSave.records?.wins || 0}勝 / EXP ${(guestSave.exp || 0).toLocaleString()}</small>
+          </div>
+          <div class="st-auth-compare-box">
+            <span>${account.playerName}</span>
+            <strong>BEST ${accountSave.bestSurvivalStreak || 0}連勝</strong>
+            <small>${accountSave.records?.wins || 0}勝 / EXP ${(accountSave.exp || 0).toLocaleString()}</small>
+          </div>
+        </div>
+        <div class="st-modal-actions">
+          <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="use-account">アカウントのみ</button>
+          <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="merge-guest">記録を統合してログイン</button>
+        </div>
+      </div>
+    `;
+    this.modalEl.classList.remove('is-hidden');
+
+    this.modalEl.querySelector('[data-action="use-account"]').onclick = () => {
+      this._syncAfterAuthChange(accountSave, { pushToRemote: false });
+      this.modalEl.classList.add('is-hidden');
+      this.showToast(`LOGIN: ${account.playerName}`, '#C6F91F');
+    };
+
+    this.modalEl.querySelector('[data-action="merge-guest"]').onclick = () => {
+      const merged = this._mergeSaveData(accountSave, guestSave);
+      this._syncAfterAuthChange(merged, { pushToRemote: true, immediate: true });
+      this.modalEl.classList.add('is-hidden');
+      this.showToast(`MERGED & LOGIN: ${account.playerName}`, '#C6F91F');
+    };
+  }
+
+  _showAccountModal() {
+    let showId = false;
+    let feedback = null;
+
+    const escapeHtml = (s) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const renderModal = () => {
+      const account = this.auth.getCurrentAccount();
+      if (!account) {
+        this._showAuthModal('login');
+        return;
+      }
+      const rawId = this.auth.getCurrentAccountRawId();
+      const idText = showId && rawId ? rawId : '••••';
+      const feedbackHtml = feedback
+        ? `<div class="st-auth-msg is-${feedback.type}">${escapeHtml(feedback.text)}</div>`
+        : '';
+
+      this.modalEl.innerHTML = `
+        <div class="st-modal-card st-controls-card st-auth-card">
+          <div class="st-modal-kicker" style="color:#C6F91F">LOGGED IN // ACCOUNT</div>
+          <div class="st-modal-title">${escapeHtml(account.playerName)}</div>
+
+          <div class="st-auth-info-grid">
+            <div class="st-auth-info-row">
+              <span>4桁ID</span>
+              <span class="st-auth-id-wrap">
+                <strong>${idText}</strong>
+                ${
+                  rawId
+                    ? `<button type="button" class="st-auth-mini-btn" data-action="toggle-id">${showId ? '隠す' : '表示'}</button>`
+                    : ''
+                }
+              </span>
+            </div>
+            <div class="st-auth-info-row">
+              <span>BEST連勝 / 戦績</span>
+              <strong>${this.saveData.bestSurvivalStreak || 0}連勝 / ${this.saveData.records?.wins || 0}W-${this.saveData.records?.losses || 0}L</strong>
+            </div>
+            ${
+              this.auth.isRemoteMode()
+                ? `<div class="st-auth-info-row">
+                    <span>クラウド同期</span>
+                    <button type="button" class="st-auth-mini-btn" data-action="manual-sync">最新データを取得</button>
+                  </div>`
+                : ''
+            }
+          </div>
+
+          <form class="st-auth-form" data-action="update-email-form">
+            <label class="st-auth-field">
+              <span>ID忘却時の送信用メールアドレス（任意・空で解除）</span>
+              <input type="email" name="recoveryEmail" placeholder="example@mail.com" value="${escapeHtml(account.recoveryEmail || '')}" />
+            </label>
+            ${feedbackHtml}
+            <div class="st-modal-actions" style="justify-content:space-between; width:100%;">
+              <button type="button" class="st-btn st-btn-danger st-btn-sm" data-action="logout">ログアウト</button>
+              <div style="display:flex; gap:6px;">
+                <button type="submit" class="st-btn st-btn-outline st-btn-sm">メール保存</button>
+                <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="close">OK</button>
+              </div>
+            </div>
+          </form>
+        </div>
+      `;
+
+      const toggleBtn = this.modalEl.querySelector('[data-action="toggle-id"]');
+      if (toggleBtn) {
+        toggleBtn.onclick = () => {
+          showId = !showId;
+          renderModal();
+        };
+      }
+
+      const syncBtn = this.modalEl.querySelector('[data-action="manual-sync"]');
+      if (syncBtn) {
+        syncBtn.onclick = async () => {
+          syncBtn.disabled = true;
+          await this._hydrateRemoteSession({ notify: true });
+          syncBtn.disabled = false;
+          renderModal();
+        };
+      }
+
+      this.modalEl.querySelector('[data-action="close"]').onclick = () => {
+        this.modalEl.classList.add('is-hidden');
+      };
+
+      this.modalEl.querySelector('[data-action="logout"]').onclick = () => {
+        this.auth.logout();
+        this._syncAfterAuthChange(this._loadGuestSave(), { pushToRemote: false });
+        this.modalEl.classList.add('is-hidden');
+        this.showToast('LOGGED OUT (GUEST MODE)', '#E8B931');
+      };
+
+      this.modalEl.querySelector('[data-action="update-email-form"]').onsubmit = async (e) => {
+        e.preventDefault();
+        const emailVal = e.target.recoveryEmail.value;
+        const res = await this.auth.updateRecoveryEmail(emailVal);
+        feedback = res.ok
+          ? { type: 'success', text: res.recoveryEmail ? 'メールアドレスを保存しました。' : 'メールアドレスを解除しました。' }
+          : { type: 'error', text: res.error };
+        renderModal();
+      };
+    };
+
+    this.modalEl.classList.remove('is-hidden');
+    renderModal();
+  }
+
+  _showSurvivalRankingModal() {
+    let state = { loading: true, error: null, data: null };
+    let cancelled = false;
+
+    const escapeHtml = (s) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const renderModal = () => {
+      const authProfile = this.getAuthProfile();
+      const myBest = this.saveData.bestSurvivalStreak || 0;
+      const milestones = this._getSurvivalMilestoneEntries();
+
+      const milestoneHtml = milestones
+        .map((m) => {
+          const achieved = myBest >= m.streak;
+          const charLabel = m.character ? m.character.name : `+${m.bonusExp}`;
+          return `
+            <div class="st-ms-chip ${achieved ? 'is-done' : ''}">
+              <strong>${m.streak}連勝</strong>
+              <span>${achieved ? '✓ ' : ''}${escapeHtml(charLabel)}</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      let listHtml = '';
+      if (state.loading) {
+        listHtml = `<div class="st-rank-empty">ランキングを読み込み中...</div>`;
+      } else if (state.error) {
+        listHtml = `<div class="st-auth-msg is-error">${escapeHtml(state.error)}</div>`;
+      } else if (!state.data?.entries?.length) {
+        listHtml = `<div class="st-rank-empty">まだ記録が登録されていません。最初のランカーになろう！</div>`;
+      } else {
+        listHtml = `
+          <div class="st-rank-table">
+            <div class="st-rank-row st-rank-head">
+              <span>#</span>
+              <span>PLAYER</span>
+              <span>BEST</span>
+              <span>W-L</span>
+            </div>
+            ${state.data.entries
+              .map((entry) => {
+                const titleDef =
+                  TITLES.find((t) => t.id === entry.equippedTitleId) || TITLES[0];
+                const medalCls =
+                  entry.rank === 1
+                    ? 'is-gold'
+                    : entry.rank === 2
+                      ? 'is-silver'
+                      : entry.rank === 3
+                        ? 'is-bronze'
+                        : '';
+                return `
+                  <div class="st-rank-row ${entry.isMe ? 'is-me' : ''}">
+                    <span class="st-rank-num ${medalCls}">${entry.rank}</span>
+                    <span class="st-rank-player">
+                      <strong>${escapeHtml(entry.playerName)}</strong>
+                      <small style="color:${titleDef.color}">【${escapeHtml(titleDef.name)}】</small>
+                    </span>
+                    <span class="st-rank-streak">${entry.bestSurvivalStreak}<em>連勝</em></span>
+                    <span class="st-rank-wl">${entry.wins}-${entry.losses}</span>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+      }
+
+      const myRankData = state.data?.me || null;
+      const myBarHtml = authProfile.isLoggedIn
+        ? `
+          <div class="st-rank-mybar">
+            <div>
+              <span class="st-rank-mytag">YOUR RECORD</span>
+              <strong>${escapeHtml(authProfile.playerName)}</strong>
+            </div>
+            <div class="st-rank-mystat">
+              <span>${
+                myRankData?.rank
+                  ? `${myRankData.rank}位 / ${state.data?.totalPlayers || 0}人`
+                  : '記録なし（1勝以上で掲載）'
+              }</span>
+              <strong>BEST ${Math.max(myBest, myRankData?.bestSurvivalStreak || 0)}連勝</strong>
+            </div>
+          </div>
+        `
+        : `
+          <div class="st-rank-mybar is-guest">
+            <div>
+              <span class="st-rank-mytag">GUEST MODE</span>
+              <strong>BEST ${myBest}連勝（端末内記録）</strong>
+              <small>ログイン・新規登録するとそのままランキングへ参加できます</small>
+            </div>
+            <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="rank-open-auth">
+              登録して参加
+            </button>
+          </div>
+        `;
+
+      this.modalEl.innerHTML = `
+        <div class="st-modal-card st-controls-card st-rank-card">
+          <div class="st-rank-topbar">
+            <div>
+              <div class="st-modal-kicker" style="color:#E8B931">
+                SURVIVAL LEADERBOARD ${state.data?.isLocal ? '// LOCAL' : '// CLOUD'}
+              </div>
+              <div class="st-modal-title">連勝ランキング</div>
+            </div>
+            <button type="button" class="st-auth-mini-btn" data-action="rank-refresh" ${
+              state.loading ? 'disabled' : ''
+            }>更新</button>
+          </div>
+
+          ${myBarHtml}
+
+          <div class="st-ms-wrap">
+            <div class="st-block-label">連勝報酬マイルストーン（達成でキャラ解放＆EXP）</div>
+            <div class="st-ms-grid">${milestoneHtml}</div>
+          </div>
+
+          <div class="st-rank-scroll">${listHtml}</div>
+
+          <div class="st-modal-actions">
+            <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="close">閉じる</button>
+            <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="rank-play">サバイバル挑戦</button>
+          </div>
+        </div>
+      `;
+
+      this.modalEl.querySelector('[data-action="close"]').onclick = () => {
+        cancelled = true;
+        this.modalEl.classList.add('is-hidden');
+      };
+
+      const refreshBtn = this.modalEl.querySelector('[data-action="rank-refresh"]');
+      if (refreshBtn) {
+        refreshBtn.onclick = () => {
+          void fetchBoard();
+        };
+      }
+
+      const playBtn = this.modalEl.querySelector('[data-action="rank-play"]');
+      if (playBtn) {
+        playBtn.onclick = () => {
+          cancelled = true;
+          this.modalEl.classList.add('is-hidden');
+          this._startSurvivalMatch(true);
+        };
+      }
+
+      const authBtn = this.modalEl.querySelector('[data-action="rank-open-auth"]');
+      if (authBtn) {
+        authBtn.onclick = () => {
+          cancelled = true;
+          this._showAuthModal('register');
+        };
+      }
+    };
+
+    const fetchBoard = async () => {
+      state = { ...state, loading: true, error: null };
+      renderModal();
+      const res = await this.auth.getSurvivalLeaderboard({ limit: 50 });
+      if (cancelled || this.modalEl.classList.contains('is-hidden')) return;
+      state = res.ok
+        ? { loading: false, error: null, data: res }
+        : { loading: false, error: res.error || '取得に失敗しました。', data: null };
+      renderModal();
+    };
+
+    this.modalEl.classList.remove('is-hidden');
+    void fetchBoard();
+  }
+
   _renderCurrentScreen() {
     switch (this.currentScreen) {
       case 'title':
@@ -1250,6 +2116,7 @@ export class MenuFlow {
     );
     const lineup = this.getActiveLineupCharacters();
     const teamOvr = this.getTeamAverageOvr();
+    const authProfile = this.getAuthProfile();
 
     const lineupHudRows = ROLES.map((role) => {
       const c = lineup[role];
@@ -1301,17 +2168,28 @@ export class MenuFlow {
               </span>
             </button>
 
-            <button type="button" class="st-nav-item" data-action="go-survival">
-              <span class="st-nav-index">03</span>
-              <span class="st-nav-body">
-                <span class="st-nav-label">SURVIVAL MODE</span>
-                <span class="st-nav-sub">エンドレス連勝チャレンジ・EXP倍率UP</span>
-              </span>
-              <span class="st-nav-right">
-                <span class="st-nav-stat">BEST ${this.saveData.bestSurvivalStreak || 0}</span>
-                ${svgArrowRight(16)}
-              </span>
-            </button>
+            <div class="st-nav-split">
+              <button type="button" class="st-nav-item" data-action="go-survival">
+                <span class="st-nav-index">03</span>
+                <span class="st-nav-body">
+                  <span class="st-nav-label">SURVIVAL MODE</span>
+                  <span class="st-nav-sub">${(() => {
+                    const nm = this._getNextSurvivalMilestone(this.saveData.bestSurvivalStreak || 0);
+                    return nm
+                      ? `次の報酬: ${nm.streak}連勝${nm.character ? ` (${nm.character.name})` : ''} / EXP最大×4.0`
+                      : '全マイルストーン達成・EXP最大×4.0';
+                  })()}</span>
+                </span>
+                <span class="st-nav-right">
+                  <span class="st-nav-stat">BEST ${this.saveData.bestSurvivalStreak || 0}</span>
+                  ${svgArrowRight(16)}
+                </span>
+              </button>
+              <button type="button" class="st-nav-rank-btn" data-action="open-survival-ranking">
+                <span>RANK</span>
+                <strong>${svgCrown(13)}</strong>
+              </button>
+            </div>
 
             <button type="button" class="st-nav-item is-locked" data-action="go-online">
               <span class="st-nav-index">04</span>
@@ -1346,6 +2224,14 @@ export class MenuFlow {
             <span class="st-live-dot"></span>
             <span>LIVE COURT PREVIEW</span>
           </div>
+          <button
+            type="button"
+            class="st-auth-chip ${authProfile.isLoggedIn ? 'is-logged-in' : ''}"
+            data-action="open-auth"
+          >
+            <span class="st-auth-chip-label">${authProfile.isLoggedIn ? 'ACCOUNT' : 'GUEST MODE'}</span>
+            <strong class="st-auth-chip-name">${authProfile.isLoggedIn ? authProfile.playerName : 'LOGIN / 登録'}</strong>
+          </button>
           <div class="st-regu-card">
             <div class="st-regu-card-head">
               <span>ACTIVE REGU</span>
@@ -1364,7 +2250,9 @@ export class MenuFlow {
             <span class="st-sep">/</span>
             <span>ROSTER <strong>${this.saveData.unlockedCharacterIds.length}/${this.characters.length}</strong></span>
           </div>
-          <div class="st-ticker-right">AUTO-SAVE ENABLED</div>
+          <div class="st-ticker-right">${
+            authProfile.isLoggedIn ? `ACCOUNT: ${authProfile.playerName}` : 'GUEST / AUTO-SAVE'
+          }</div>
         </footer>
       </div>
     `;
@@ -1377,16 +2265,29 @@ export class MenuFlow {
     this.overlayEl.querySelector('[data-action="show-controls"]').onclick = () => {
       this._showControlsModal();
     };
+    this.overlayEl.querySelector('[data-action="open-auth"]').onclick = () => {
+      if (authProfile.isLoggedIn) {
+        this._showAccountModal();
+      } else {
+        this._showAuthModal('login');
+      }
+    };
     this.overlayEl.querySelector('[data-action="reset-save"]').onclick = () => {
+      const targetDesc = authProfile.isLoggedIn
+        ? `アカウント「${authProfile.playerName}」の解放状況・EXP・能力強化を初期状態に戻します（アカウント登録は維持）。`
+        : '解放済みステージ・選手・所持EXP・能力強化をすべて初期状態に戻します。';
       this._showConfirmModal(
         'RESET SAVE DATA',
-        '解放済みステージ・選手・所持EXP・能力強化をすべて初期状態に戻します。',
+        targetDesc,
         '完全に初期化',
         () => this.resetSaveData()
       );
     };
     this.overlayEl.querySelector('[data-action="go-survival"]').onclick = () => {
       this._startSurvivalMatch(true);
+    };
+    this.overlayEl.querySelector('[data-action="open-survival-ranking"]').onclick = () => {
+      this._showSurvivalRankingModal();
     };
   }
 
@@ -1940,6 +2841,10 @@ export class MenuFlow {
     const unlockCards = [];
 
     if (isSurvival) {
+      const bestStreakNow = this.saveData.bestSurvivalStreak || 0;
+      const nextMs = this._getNextSurvivalMilestone(bestStreakNow);
+      const authProfile = this.getAuthProfile();
+
       unlockCards.push(`
         <div class="st-unlock-row ${isWin ? 'is-stage' : 'is-champ'}">
           <span class="st-unlock-icon">${svgCrown(13)}</span>
@@ -1947,11 +2852,32 @@ export class MenuFlow {
             ${
               isWin
                 ? `SURVIVAL STREAK // <strong>${survivalStreakAfter} 連勝中！${isNewBestStreak ? ' (NEW RECORD!)' : ''}</strong>`
-                : `SURVIVAL FINISHED // <strong>最終記録 ${survivalStreakAfter} 連勝 (BEST: ${this.saveData.bestSurvivalStreak || 0})</strong>`
+                : `SURVIVAL FINISHED // <strong>最終記録 ${survivalStreakAfter} 連勝 (BEST: ${bestStreakNow})</strong>`
             }
           </span>
         </div>
       `);
+
+      if (nextMs) {
+        unlockCards.push(`
+          <div class="st-unlock-row is-milestone">
+            <span class="st-unlock-icon">${svgArrowRight(13)}</span>
+            <span>NEXT REWARD // <strong>${nextMs.streak}連勝まであと ${nextMs.streak - bestStreakNow}勝</strong>（+${nextMs.bonusExp} EXP${
+              nextMs.character ? ` / ${nextMs.character.name}` : ''
+            }）</span>
+          </div>
+        `);
+      }
+
+      if (!authProfile.isLoggedIn && bestStreakNow > 0) {
+        unlockCards.push(`
+          <div class="st-unlock-row is-guest-cta">
+            <span class="st-unlock-icon">${svgCrown(13)}</span>
+            <span class="st-guest-cta-text">ゲスト記録（BEST ${bestStreakNow}連勝）をクラウドに登録してランキングに参加できます</span>
+            <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="open-auth-from-result">登録 / ログイン</button>
+          </div>
+        `);
+      }
     }
 
     if (newlyUnlockedStage) {
@@ -2037,6 +2963,11 @@ export class MenuFlow {
                   ? `<div class="st-kv is-gold"><span>FIRST CLEAR BONUS</span><strong>+${expBreakdown.firstClearBonus}</strong></div>`
                   : ''
               }
+              ${
+                expBreakdown.survivalMilestoneBonus > 0
+                  ? `<div class="st-kv is-gold"><span>MILESTONE BONUS</span><strong>+${expBreakdown.survivalMilestoneBonus}</strong></div>`
+                  : ''
+              }
               <div class="st-res-total-line">
                 <span>TOTAL EXP</span>
                 <strong>+${expBreakdown.totalExp.toLocaleString()}</strong>
@@ -2050,13 +2981,16 @@ export class MenuFlow {
             <button type="button" class="st-btn st-btn-outline" data-action="to-team">育成へ</button>
             ${
               isSurvival
-                ? isWin
-                  ? `<button type="button" class="st-btn st-btn-volt" data-action="next-survival">
-                      次の相手へ (${survivalStreakAfter + 1}戦目) ${svgArrowRight(14)}
-                    </button>`
-                  : `<button type="button" class="st-btn st-btn-gold" data-action="retry-survival">
-                      最初から再挑戦
-                    </button>`
+                ? `<button type="button" class="st-btn st-btn-outline" data-action="open-survival-ranking">
+                    RANKING
+                  </button>` +
+                  (isWin
+                    ? `<button type="button" class="st-btn st-btn-volt" data-action="next-survival">
+                        次の相手へ (${survivalStreakAfter + 1}戦目) ${svgArrowRight(14)}
+                      </button>`
+                    : `<button type="button" class="st-btn st-btn-gold" data-action="retry-survival">
+                        最初から再挑戦
+                      </button>`)
                 : `<button type="button" class="st-btn st-btn-gold" data-action="rematch">再戦</button>
                    ${
                      nextStage
@@ -2116,6 +3050,16 @@ export class MenuFlow {
     const retrySurvBtn = this.overlayEl.querySelector('[data-action="retry-survival"]');
     if (retrySurvBtn) {
       retrySurvBtn.onclick = () => this._startSurvivalMatch(true);
+    }
+
+    const rankBtn = this.overlayEl.querySelector('[data-action="open-survival-ranking"]');
+    if (rankBtn) {
+      rankBtn.onclick = () => this._showSurvivalRankingModal();
+    }
+
+    const authFromResBtn = this.overlayEl.querySelector('[data-action="open-auth-from-result"]');
+    if (authFromResBtn) {
+      authFromResBtn.onclick = () => this._showAuthModal('register');
     }
   }
 
@@ -3439,8 +4383,445 @@ export class MenuFlow {
         cursor: pointer;
       }
 
+      /* LOGIN / ACCOUNT UI */
+      .st-auth-chip {
+        width: 210px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 10px;
+        background: rgba(9, 11, 14, 0.84);
+        border: 1px solid var(--st-line-strong);
+        border-left: 3px solid var(--st-gold);
+        color: var(--st-ink);
+        cursor: pointer;
+        transition: border-color 0.12s ease, background 0.12s ease;
+      }
+      .st-auth-chip:hover {
+        background: rgba(25, 31, 42, 0.96);
+        border-color: var(--st-gold);
+      }
+      .st-auth-chip.is-logged-in {
+        border-left-color: var(--st-volt);
+      }
+      .st-auth-chip-label {
+        font-family: var(--st-font-display);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        color: var(--st-gold);
+        flex-shrink: 0;
+      }
+      .st-auth-chip.is-logged-in .st-auth-chip-label {
+        color: var(--st-volt);
+      }
+      .st-auth-chip-name {
+        font-size: 12px;
+        font-weight: 900;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .st-auth-card {
+        max-width: 440px;
+      }
+      .st-auth-tabs {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 4px;
+        margin: 8px 0 12px;
+      }
+      .st-auth-tab {
+        padding: 6px 8px;
+        background: var(--st-panel-2);
+        border: 1px solid var(--st-line);
+        color: var(--st-muted);
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      .st-auth-tab.is-active {
+        background: rgba(232, 185, 49, 0.16);
+        border-color: var(--st-gold);
+        color: var(--st-ink);
+      }
+      .st-auth-form {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .st-auth-field {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        font-size: 11px;
+        color: #CBD1DC;
+      }
+      .st-auth-field input {
+        width: 100%;
+        padding: 7px 10px;
+        background: #0D1117;
+        border: 1px solid var(--st-line-strong);
+        color: var(--st-ink);
+        font-size: 13px;
+        font-family: var(--st-font-body);
+        user-select: text !important;
+        -webkit-user-select: text !important;
+        touch-action: auto !important;
+      }
+      .st-auth-field input:focus {
+        outline: none;
+        border-color: var(--st-volt);
+      }
+      .st-auth-note {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.45;
+        color: var(--st-muted);
+      }
+      .st-auth-checkbox {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 11px;
+        color: var(--st-volt);
+        cursor: pointer;
+      }
+      .st-auth-sub-links {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .st-auth-text-link {
+        background: none;
+        border: none;
+        padding: 2px 0;
+        color: var(--st-gold);
+        font-size: 11px;
+        text-decoration: underline;
+        cursor: pointer;
+      }
+      .st-auth-msg {
+        padding: 6px 9px;
+        font-size: 11px;
+        line-height: 1.4;
+        border-left: 3px solid var(--st-gold);
+        background: rgba(232, 185, 49, 0.12);
+        color: var(--st-ink);
+      }
+      .st-auth-msg.is-error {
+        border-left-color: var(--st-red);
+        background: rgba(255, 77, 79, 0.14);
+        color: #fecaca;
+      }
+      .st-auth-msg.is-success {
+        border-left-color: var(--st-volt);
+        background: rgba(198, 249, 31, 0.12);
+      }
+      .st-auth-compare {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      .st-auth-compare-box {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 8px 10px;
+        background: var(--st-panel-2);
+        border: 1px solid var(--st-line);
+      }
+      .st-auth-compare-box span {
+        font-family: var(--st-font-display);
+        font-size: 11px;
+        color: var(--st-gold);
+        letter-spacing: 0.08em;
+      }
+      .st-auth-compare-box strong {
+        font-size: 14px;
+        color: var(--st-volt);
+      }
+      .st-auth-compare-box small {
+        font-size: 10.5px;
+        color: var(--st-muted);
+      }
+      .st-auth-info-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 10px;
+      }
+      .st-auth-info-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 6px 10px;
+        background: var(--st-panel-2);
+        border: 1px solid var(--st-line);
+        font-size: 11.5px;
+      }
+      .st-auth-id-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .st-auth-mini-btn {
+        padding: 2px 7px;
+        background: rgba(244, 243, 238, 0.1);
+        border: 1px solid var(--st-line-strong);
+        color: var(--st-ink);
+        font-size: 10.5px;
+        cursor: pointer;
+      }
+
+      /* SURVIVAL RANKING & MILESTONE UI */
+      .st-nav-split {
+        display: flex;
+        align-items: stretch;
+        gap: 5px;
+      }
+      .st-nav-split .st-nav-item {
+        flex: 1;
+        min-width: 0;
+      }
+      .st-nav-rank-btn {
+        width: 58px;
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        background: rgba(17, 21, 28, 0.9);
+        border: 1px solid rgba(232, 185, 49, 0.45);
+        border-top: 2px solid var(--st-gold);
+        color: var(--st-gold);
+        cursor: pointer;
+        transition: background 0.12s ease, border-color 0.12s ease;
+      }
+      .st-nav-rank-btn:hover {
+        background: rgba(232, 185, 49, 0.16);
+        border-color: var(--st-volt);
+        color: var(--st-volt);
+      }
+      .st-nav-rank-btn span {
+        font-family: var(--st-font-display);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.1em;
+      }
+
+      .st-unlock-row.is-milestone {
+        background: rgba(96, 165, 250, 0.1);
+        border-left-color: #60A5FA;
+      }
+      .st-unlock-row.is-milestone .st-unlock-icon {
+        color: #60A5FA;
+      }
+      .st-unlock-row.is-guest-cta {
+        justify-content: space-between;
+        gap: 10px;
+        background: rgba(232, 185, 49, 0.12);
+        border-left-color: var(--st-gold);
+      }
+      .st-guest-cta-text {
+        flex: 1;
+        font-size: 11px;
+        color: var(--st-ink);
+      }
+
+      .st-rank-card {
+        max-width: 560px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+      .st-rank-topbar {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .st-rank-mybar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 11px;
+        background: rgba(198, 249, 31, 0.08);
+        border: 1px solid rgba(198, 249, 31, 0.35);
+      }
+      .st-rank-mybar.is-guest {
+        background: rgba(232, 185, 49, 0.1);
+        border-color: rgba(232, 185, 49, 0.4);
+      }
+      .st-rank-mybar > div {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+      }
+      .st-rank-mybar small {
+        font-size: 10px;
+        color: var(--st-muted);
+      }
+      .st-rank-mytag {
+        font-family: var(--st-font-display);
+        font-size: 9.5px;
+        font-weight: 800;
+        letter-spacing: 0.14em;
+        color: var(--st-gold);
+      }
+      .st-rank-mystat {
+        align-items: flex-end;
+        text-align: right;
+        font-size: 10.5px;
+        color: var(--st-muted);
+        flex-shrink: 0;
+      }
+      .st-rank-mystat strong {
+        font-family: var(--st-font-display);
+        font-size: 16px;
+        color: var(--st-volt);
+      }
+
+      .st-ms-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+      .st-ms-grid {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 3px;
+      }
+      .st-ms-chip {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 4px 2px;
+        background: var(--st-panel-2);
+        border: 1px solid var(--st-line);
+        text-align: center;
+        opacity: 0.65;
+      }
+      .st-ms-chip.is-done {
+        opacity: 1;
+        border-color: var(--st-volt);
+        background: rgba(198, 249, 31, 0.1);
+      }
+      .st-ms-chip strong {
+        font-family: var(--st-font-display);
+        font-size: 11px;
+        color: var(--st-gold);
+      }
+      .st-ms-chip.is-done strong {
+        color: var(--st-volt);
+      }
+      .st-ms-chip span {
+        font-size: 8.5px;
+        color: var(--st-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 100%;
+      }
+
+      .st-rank-scroll {
+        max-height: 230px;
+        overflow-y: auto;
+        border: 1px solid var(--st-line);
+        background: #0D1117;
+      }
+      .st-rank-empty {
+        padding: 18px 12px;
+        text-align: center;
+        font-size: 11.5px;
+        color: var(--st-muted);
+      }
+      .st-rank-table {
+        display: flex;
+        flex-direction: column;
+      }
+      .st-rank-row {
+        display: grid;
+        grid-template-columns: 34px 1fr 72px 54px;
+        align-items: center;
+        gap: 6px;
+        padding: 6px 9px;
+        border-bottom: 1px solid var(--st-line);
+        font-size: 11.5px;
+      }
+      .st-rank-row.st-rank-head {
+        position: sticky;
+        top: 0;
+        background: #141922;
+        font-family: var(--st-font-display);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        color: var(--st-muted);
+        z-index: 1;
+      }
+      .st-rank-row.is-me {
+        background: rgba(198, 249, 31, 0.1);
+        border-left: 3px solid var(--st-volt);
+      }
+      .st-rank-num {
+        font-family: var(--st-font-display);
+        font-size: 15px;
+        font-weight: 800;
+        color: var(--st-muted);
+      }
+      .st-rank-num.is-gold { color: #FACC15; }
+      .st-rank-num.is-silver { color: #E2E8F0; }
+      .st-rank-num.is-bronze { color: #FB923C; }
+      .st-rank-player {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        line-height: 1.15;
+      }
+      .st-rank-player strong {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .st-rank-player small {
+        font-size: 9.5px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .st-rank-streak {
+        text-align: right;
+        font-family: var(--st-font-display);
+        font-size: 15px;
+        font-weight: 800;
+        color: var(--st-volt);
+      }
+      .st-rank-streak em {
+        font-style: normal;
+        font-size: 10px;
+        color: var(--st-muted);
+        margin-left: 2px;
+      }
+      .st-rank-wl {
+        text-align: right;
+        font-family: var(--st-font-display);
+        font-size: 12px;
+        color: var(--st-muted);
+      }
+
       @media (max-height: 430px) {
         .st-title-stage { padding-top: 8px; padding-bottom: 34px; }
+        .st-auth-card { padding: 12px 14px; }
+        .st-auth-tabs { margin: 5px 0 8px; }
+        .st-auth-form { gap: 6px; }
+        .st-auth-field input { padding: 5px 8px; font-size: 12px; }
         .st-title-rail { gap: 6px; }
         .st-wordmark { font-size: clamp(16px, 2.6vw, 22px); }
         .st-nav-stack { gap: 4px; }
