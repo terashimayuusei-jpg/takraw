@@ -13,7 +13,7 @@ export const AI_PRESETS = Object.freeze({
     moveSpeedScale: 0.72,
     receiveReach: 1.38,
     receiveMissRate: 0.24,
-    highTossPreference: 0.48,
+    highTossPreference: 0.9,
     openSpaceAwareness: 0.35,
     attackWeights: { rolling: 0.38, scissors: 0.62 },
     attackErrorRate: 0.14,
@@ -24,6 +24,8 @@ export const AI_PRESETS = Object.freeze({
     serveAimSkill: 0.3,
     serveWaitDelay: 1.05,
     feintServeRate: 0.18, // 0.0〜1.0（0.18 = 18%の確率でフェイントサーブ）
+    feintAttackRate: 0.1,
+    attackOpenSpaceRate: 0,
   },
   standard: {
     name: 'STANDARD',
@@ -31,7 +33,7 @@ export const AI_PRESETS = Object.freeze({
     moveSpeedScale: 0.85,
     receiveReach: 1.58,
     receiveMissRate: 0.11,
-    highTossPreference: 0.6,
+    highTossPreference: 0.9,
     openSpaceAwareness: 0.68,
     attackWeights: { rolling: 0.54, scissors: 0.46 },
     attackErrorRate: 0.06,
@@ -42,6 +44,8 @@ export const AI_PRESETS = Object.freeze({
     serveAimSkill: 0.65,
     serveWaitDelay: 0.85,
     feintServeRate: 0.22, // ← 追加
+    feintAttackRate: 0.16,
+    attackOpenSpaceRate: 0,
   },
   ace: {
     name: 'ACE (THAILAND PRO)',
@@ -49,7 +53,7 @@ export const AI_PRESETS = Object.freeze({
     moveSpeedScale: 0.96,
     receiveReach: 1.72,
     receiveMissRate: 0.04,
-    highTossPreference: 0.68,
+    highTossPreference: 0.7,
     openSpaceAwareness: 0.9,
     attackWeights: { rolling: 0.64, scissors: 0.36 },
     attackErrorRate: 0.025,
@@ -60,6 +64,8 @@ export const AI_PRESETS = Object.freeze({
     serveAimSkill: 0.88,
     serveWaitDelay: 0.72,
     feintServeRate: 0.28, // ← 追加
+    feintAttackRate: 0.22,
+    attackOpenSpaceRate: 0,
   },
 });
 
@@ -78,6 +84,17 @@ function normalizeAttackWeights(rawWeights) {
     rolling: rolling / sum,
     scissors: scissors / sum,
   };
+}
+
+/**
+ * 現在の位置・上昇速度から、下降して targetY に到達するまでの残り秒数を返す
+ */
+function calcTimeToDescendingY(ballY, ballVy, targetY, gravity) {
+  const g = Math.max(1, gravity);
+  if (ballVy <= 0 && ballY <= targetY) return 0;
+  const disc = ballVy * ballVy - 2 * g * (targetY - ballY);
+  if (disc <= 0) return Math.max(0, ballVy / g);
+  return Math.max(0, (ballVy + Math.sqrt(disc)) / g);
 }
 
 /**
@@ -641,15 +658,25 @@ export class CpuBrain {
       const avail = getAttackAvailability(sample.y, attacker.stats);
       const isAirborne = Boolean(snap.pendingJump && snap.pendingJump.team === this.teamSide);
 
-      // Step 1: 打点の手前でジャンプ開始（プレイヤーにもブロックタイミングの視覚予告を与える）
-      if (
-        !isAirborne &&
-        !this._jumpInitiated &&
-        dist <= 2.35 &&
-        sample.vy <= 2.4 &&
-        sample.y >= 1.85 &&
-        sample.y <= 4.35
-      ) {
+      const isHighLob = this._tossPlan ? this._tossPlan.chooseHighLob : true;
+      const reachY = actorsSnapshot?.[this.teamSide]?.[attackerRole]?.strikeHeight ?? 2.8;
+      const g = Math.max(1, PHYSICS.GRAVITY);
+      const ballApexY =
+        sample.vy > 0 ? sample.y + (sample.vy * sample.vy) / (2 * g) : sample.y;
+      const isRollingPlan = this._attackPlan.preferredType === 'rolling';
+      const desiredHitY = isRollingPlan
+        ? THREE.MathUtils.clamp(reachY, 2.6, 3.05)
+        : THREE.MathUtils.clamp(reachY, 2.35, 2.75);
+      const targetHitY = Math.min(ballApexY, desiredHitY);
+      const timeToHitY = calcTimeToDescendingY(sample.y, sample.vy, targetHitY, g);
+
+      // Step 1: 高いトスは打点到達までの残り時間から逆算、低いトスは従来判定を維持
+      const jumpLeadTime = 0.48;
+      const shouldJump = isHighLob
+        ? dist <= 2.45 && timeToHitY <= jumpLeadTime && sample.y >= 1.75
+        : dist <= 2.45 && sample.vy <= 3.2 && sample.y >= 1.55 && sample.y <= 4.35;
+
+      if (!isAirborne && !this._jumpInitiated && shouldJump) {
         this._jumpInitiated = true;
         this.matchEngine.dispatchAction(
           { type: 'ATTACK_JUMP', team: this.teamSide, role: attackerRole },
@@ -658,9 +685,35 @@ export class CpuBrain {
         return;
       }
 
-      // Step 2: 空中頂点付近（またはボールが低すぎる場合の緊急打点）でシザース/ローリング発動
-      const readyToStrikeInAir =
-        isAirborne && snap.pendingJump.elapsed >= 0.18 && sample.vy <= 1.25;
+      // Step 2: 高いトスは残り秒数同期、低いトスは従来判定を維持
+      const jumpDuration = snap.pendingJump?.duration || 0.68;
+      const jumpElapsed = snap.pendingJump?.elapsed || 0;
+      const strikeLeadTime = isRollingPlan ? 0.28 : 0.2;
+
+      let readyToStrikeInAir = false;
+      if (isAirborne) {
+        if (isHighLob) {
+          const syncedByTime =
+            jumpElapsed >= jumpDuration * 0.14 &&
+            timeToHitY <= strikeLeadTime &&
+            sample.y >= 1.65;
+          const fallbackAirStrike =
+            jumpElapsed >= jumpDuration * 0.58 &&
+            (timeToHitY <= strikeLeadTime + 0.12 || sample.y <= targetHitY + 0.15);
+          readyToStrikeInAir = syncedByTime || fallbackAirStrike;
+        } else {
+          const heightGap = Math.abs(sample.y - reachY);
+          const syncedLowStrike =
+            jumpElapsed >= jumpDuration * 0.24 &&
+            sample.vy <= 1.8 &&
+            heightGap <= 0.85;
+          const fallbackLowStrike =
+            jumpElapsed >= jumpDuration * 0.54 &&
+            sample.vy <= 1.8;
+          readyToStrikeInAir = syncedLowStrike || fallbackLowStrike;
+        }
+      }
+
       const emergencyStrike = !isAirborne && sample.vy < 0 && sample.y <= 2.15;
 
       if (dist <= 2.35 && (readyToStrikeInAir || emergencyStrike)) {
@@ -677,6 +730,7 @@ export class CpuBrain {
               role: attackerRole,
               attackType: chosen,
               aimX: this._attackPlan.aimX,
+              aimZ: this._attackPlan.aimZ ?? 0,
               intentionalOutBias: this._attackPlan.intentionalOutBias,
             },
             actorsSnapshot
@@ -783,19 +837,24 @@ export class CpuBrain {
       targetX = THREE.MathUtils.randFloat(-1.65, 1.65);
     }
 
-    let highProb = this.profile.highTossPreference;
-    if (enemyNetBlockerX !== null && Math.abs(enemyNetBlockerX - targetX) < 1.0) {
-      highProb -= 0.24 * this.profile.openSpaceAwareness;
-    } else {
-      highProb += 0.14 * this.profile.openSpaceAwareness;
-    }
-    const chooseHighLob = Math.random() < THREE.MathUtils.clamp(highProb, 0.22, 0.88);
+    const highProb = THREE.MathUtils.clamp(this.profile.highTossPreference ?? 0.9, 0.1, 0.95);
+    const chooseHighLob = Math.random() < highProb;
+
+    const g = Math.max(1, PHYSICS.GRAVITY);
+    const highPeakY = THREE.MathUtils.randFloat(3.15, 3.45);
+    const estTossStartY = 1.15;
+    const highFlightTime = THREE.MathUtils.clamp(
+      Math.sqrt((2 * Math.max(0.2, highPeakY - estTossStartY)) / g) +
+        Math.sqrt((2 * highPeakY) / g),
+      1.08,
+      1.58
+    );
 
     const tossData = chooseHighLob
       ? {
-          flightTime: THREE.MathUtils.randFloat(1.42, 1.56),
-          peakY: THREE.MathUtils.randFloat(3.75, 4.18),
-          heightRatio: THREE.MathUtils.randFloat(0.84, 0.94),
+          flightTime: highFlightTime,
+          peakY: highPeakY,
+          heightRatio: THREE.MathUtils.randFloat(0.66, 0.76),
           targetX,
           targetZ: this.sideSign * 0.94,
           typeLabel: 'CPU HIGH LOB',
@@ -850,23 +909,44 @@ export class CpuBrain {
     const total = w.rolling + w.scissors || 1;
     const preferredType = Math.random() * total < w.rolling ? 'rolling' : 'scissors';
 
-    const openLaneX = this._findBestOpenLaneX(enemyActors, 'deep');
-    const awareness = this.profile.openSpaceAwareness;
-    const randomAim = THREE.MathUtils.randFloat(-0.85, 0.85);
+    // フェイントアタック抽選（正面にブロックがあるときは少し確率を上げる）
+    const baseFeintRate = this.profile.feintAttackRate ?? 0.14;
+    const effectiveFeintRate = Math.min(0.45, baseFeintRate * (blockerInFront ? 1.35 : 1.0));
+    const isFeintAttack = Math.random() < effectiveFeintRate;
+    const aimZ = isFeintAttack ? THREE.MathUtils.randFloat(-0.92, -0.42) : 0;
+
+    // 全ステージ共通：左・中央・右の3レーンへ均等に散らし、トサー方向への偏りを軽減
+    const lanes = [-0.74, 0.0, 0.74];
+    const laneCandidates = lanes.filter((l) => l !== this._lastAttackLane);
+    let baseAimX = laneCandidates[Math.floor(Math.random() * laneCandidates.length)];
+
+    // タイ代表・宇宙ステージのみ：少しだけレシーバーがいない方向を選ぶ
+    const openSpaceRate = this.profile.attackOpenSpaceRate ?? 0;
+    if (openSpaceRate > 0 && Math.random() < openSpaceRate) {
+      const openLaneX = this._findBestOpenLaneX(enemyActors, isFeintAttack ? 'front' : 'deep');
+      baseAimX = THREE.MathUtils.clamp(openLaneX / 2.65, -0.82, 0.82);
+    }
+
+    this._lastAttackLane = lanes.reduce((closest, l) =>
+      Math.abs(l - baseAimX) < Math.abs(closest - baseAimX) ? l : closest
+    );
+
+    const aimLimit = isFeintAttack ? 0.78 : 0.9;
     const aimX = THREE.MathUtils.clamp(
-      THREE.MathUtils.lerp(randomAim, openLaneX / 2.65, awareness),
-      -0.94,
-      0.94
+      baseAimX + THREE.MathUtils.randFloat(-0.18, 0.18),
+      -aimLimit,
+      aimLimit
     );
 
     const intentionalOutBias =
-      Math.random() < this.profile.attackErrorRate
+      !isFeintAttack && Math.random() < this.profile.attackErrorRate
         ? (Math.random() < 0.5 ? 0.82 : -0.82)
         : 0;
 
     return {
       preferredType,
       aimX,
+      aimZ,
       intentionalOutBias,
     };
   }
@@ -874,7 +954,7 @@ export class CpuBrain {
   _pickExecutableAttackType(preferredType, avail, ballY) {
     if (preferredType === 'rolling') {
       if (avail.rolling && ballY >= 2.55) return 'rolling';
-      if (avail.scissors && ballY <= 2.48) return 'scissors';
+      if (avail.scissors && ballY <= 2.6) return 'scissors';
       return null;
     }
 
@@ -893,7 +973,7 @@ export class CpuBrain {
     const targetZ = enemySign * (depthZone === 'front' ? 2.1 : 4.55);
 
     let bestX = 0;
-    let bestMinDist = -Infinity;
+    let bestScore = -Infinity;
 
     for (const cx of candidates) {
       let nearest = Infinity;
@@ -903,8 +983,10 @@ export class CpuBrain {
         const d = Math.hypot(ea.x - cx, (ea.z - targetZ) * 0.75);
         if (d < nearest) nearest = d;
       }
-      if (nearest > bestMinDist) {
-        bestMinDist = nearest;
+      // 僅差のときに左端(-2.35)ばかり選ばれないよう微小ノイズで分散
+      const score = nearest + THREE.MathUtils.randFloat(-0.12, 0.12);
+      if (score > bestScore) {
+        bestScore = score;
         bestX = cx;
       }
     }

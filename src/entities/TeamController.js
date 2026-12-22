@@ -181,14 +181,15 @@ export class TeamController {
     }
   }
 
-  findNearestAthlete(x, z) {
+  findNearestAthlete(x, z, options = {}) {
     let best = this.athleteList[0];
     let bestDistSq = Infinity;
+    const useServeLaneWeight = Boolean(options.isServeReceive && !options.isFeintServe);
 
     for (const athlete of this.athleteList) {
       const dx = athlete.position.x - x;
       const dz = athlete.position.z - z;
-      const dSq = dx * dx + dz * dz;
+      const dSq = useServeLaneWeight ? dx * dx * 4.0 + dz * dz * 0.2 : dx * dx + dz * dz;
       if (dSq < bestDistSq) {
         bestDistSq = dSq;
         best = athlete;
@@ -197,9 +198,9 @@ export class TeamController {
     return best;
   }
 
-  autoSelectForTouch(touchCount, ballTarget = null) {
+  autoSelectForTouch(touchCount, ballTarget = null, options = {}) {
     if (touchCount === 0 && ballTarget) {
-      const nearest = this.findNearestAthlete(ballTarget.x, ballTarget.z);
+      const nearest = this.findNearestAthlete(ballTarget.x, ballTarget.z, options);
       this.setActiveRole(nearest.role);
       return nearest;
     }
@@ -264,12 +265,33 @@ export class TeamController {
       };
     }
 
+    if (context.phase === 'attack_flight') {
+      if (role === 'tekong') {
+        // アタックレシーブ待機時はコート右後ろに配置
+        return {
+          x: s * 1.45,
+          z: s * 4.75,
+        };
+      }
+      if (role === 'feeder') {
+        // トサーは前進せず定位置へ戻る
+        return {
+          x: athlete.homePosition.x,
+          z: athlete.homePosition.z,
+        };
+      }
+      return {
+        x: athlete.homePosition.x,
+        z: athlete.homePosition.z,
+      };
+    }
+
     if (context.phase === 'incoming') {
       if (role === 'feeder') {
-        // レシーブを受けやすい左前〜中央寄りのトス待機位置
+        // アタックレシーブ時に前進させず定位置を維持
         return {
-          x: THREE.MathUtils.clamp(-s * 1.25 + bx * 0.18, -2.2, 2.1),
-          z: s * 2.15,
+          x: athlete.homePosition.x,
+          z: athlete.homePosition.z,
         };
       }
       if (role === 'killer') {
@@ -279,9 +301,10 @@ export class TeamController {
           z: s * 2.55,
         };
       }
+      // サーバーはコート右後ろ基準でカバー
       return {
-        x: THREE.MathUtils.clamp(bx * 0.35, -1.5, 1.5),
-        z: s * THREE.MathUtils.clamp(4.45 + (bz * s - 3.5) * 0.15, 3.85, 5.25),
+        x: s * THREE.MathUtils.clamp(1.45 + (bx * s - 1.45) * 0.25, 0.55, 2.35),
+        z: s * THREE.MathUtils.clamp(4.75 + (bz * s - 4.0) * 0.12, 4.15, 5.45),
       };
     }
 
@@ -336,7 +359,11 @@ export class TeamController {
       if (d > 0.001 && d < minDist) {
         const push = (minDist - d) * 0.75;
         goal.x += (dx / d) * push;
-        goal.z += (dz / d) * push;
+        const pushZ = (dz / d) * push;
+        // トサーは味方との重なり回避でネット方向へ押し出されないようにする
+        if (athlete.role !== 'feeder' || pushZ * this.sign >= 0) {
+          goal.z += pushZ;
+        }
       }
     }
   }

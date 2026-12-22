@@ -252,8 +252,8 @@ export class Athlete {
    */
   getAttackStrikeHeight() {
     const elev = this.getTotalJumpElevation();
-    // 地上基準 1.35m + 跳躍高度に連動して最大約 4.1〜4.5m まで届く超次元スケール
-    return 1.35 + elev * 2.55;
+    // 地上基準 1.35m + 跳躍高度に連動して最大 4.5m まで届くスケール
+    return Math.min(4.5, 1.35 + elev * 2.06);
   }
 
   /* ========================================================================
@@ -273,7 +273,8 @@ export class Athlete {
       Boolean(options.fromJump) &&
       (state === ANIM_STATES.SCISSORS || state === ANIM_STATES.ROLLING);
 
-    const carryElev = isAirAttack ? Math.max(0.35, this.getTotalJumpElevation()) : 0;
+    const rawBaseElev = Math.max(this.model ? this.model.getJumpElevation() : 0, this._customJumpElev);
+    const carryElev = isAirAttack ? Math.max(0.35, rawBaseElev) : 0;
     const isScissors = state === ANIM_STATES.SCISSORS;
     const impactDuration = options.impactDuration ?? null;
     const rawFollowDuration = options.followDuration ?? null;

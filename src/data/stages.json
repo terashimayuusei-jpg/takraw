@@ -43,7 +43,7 @@
         "moveSpeedScale": 0.58,
         "receiveReach": 1.15,
         "receiveMissRate": 0.36,
-        "highTossPreference": 0.55,
+        "highTossPreference": 0.9,
         "openSpaceAwareness": 0.18,
         "attackWeights": { "rolling": 0.25, "scissors": 0.75 },
         "attackErrorRate": 0.22,
@@ -53,6 +53,7 @@
         "servePowerRange": [0.42, 0.58],
         "serveAimSkill": 0.18,
         "feintServeRate": 0,
+        "feintAttackRate": 0,
         "serveWaitDelay": 1.25
       }
     },
@@ -98,7 +99,7 @@
         "moveSpeedScale": 0.72,
         "receiveReach": 1.44,
         "receiveMissRate": 0.20,
-        "highTossPreference": 0.38,
+        "highTossPreference": 0.9,
         "openSpaceAwareness": 0.52,
         "attackWeights": { "rolling": 0.34, "scissors": 0.66 },
         "attackErrorRate": 0.12,
@@ -108,6 +109,7 @@
         "servePowerRange": [0.56, 0.74],
         "serveAimSkill": 0.48,
         "feintServeRate": 0.5,
+        "feintAttackRate": 0,
         "serveWaitDelay": 1.02
       }
     },
@@ -153,7 +155,7 @@
         "moveSpeedScale": 0.82,
         "receiveReach": 1.50,
         "receiveMissRate": 0.15,
-        "highTossPreference": 0.24,
+        "highTossPreference": 0.9,
         "openSpaceAwareness": 0.72,
         "attackWeights": { "rolling": 0.24, "scissors": 0.76 },
         "attackErrorRate": 0.08,
@@ -163,6 +165,7 @@
         "servePowerRange": [0.68, 0.86],
         "serveAimSkill": 0.64,
         "feintServeRate": 0.2,
+        "feintAttackRate": 0.15,
         "serveWaitDelay": 0.88
       }
     },
@@ -208,7 +211,7 @@
         "moveSpeedScale": 0.86,
         "receiveReach": 1.58,
         "receiveMissRate": 0.11,
-        "highTossPreference": 0.62,
+        "highTossPreference": 0.9,
         "openSpaceAwareness": 0.76,
         "attackWeights": { "rolling": 0.58, "scissors": 0.42 },
         "attackErrorRate": 0.06,
@@ -218,6 +221,7 @@
         "servePowerRange": [0.74, 0.90],
         "serveAimSkill": 0.74,
         "feintServeRate": 0.3,
+        "feintAttackRate": 0.14,
         "serveWaitDelay": 0.82
       }
     },
@@ -261,9 +265,9 @@
         "name": "MALAYSIA (POWER & SERVE)",
         "reactionDelay": 0.16,
         "moveSpeedScale": 0.91,
-        "receiveReach": 1.64,
+        "receiveReach": 1.62,
         "receiveMissRate": 0.075,
-        "highTossPreference": 0.74,
+        "highTossPreference": 0.8,
         "openSpaceAwareness": 0.82,
         "attackWeights": { "rolling": 0.72, "scissors": 0.28 },
         "attackErrorRate": 0.05,
@@ -273,6 +277,7 @@
         "servePowerRange": [0.86, 1.0],
         "serveAimSkill": 0.86,
         "feintServeRate": 0.1,
+        "feintAttackRate": 0.1,
         "serveWaitDelay": 0.76
       }
     },
@@ -314,11 +319,11 @@
       },
       "aiProfile": {
         "name": "THAILAND (WORLD CHAMPION)",
-        "reactionDelay": 0.09,
-        "moveSpeedScale": 0.98,
-        "receiveReach": 1.75,
+        "reactionDelay": 0.13,
+        "moveSpeedScale": 0.95,
+        "receiveReach": 1.69,
         "receiveMissRate": 0.03,
-        "highTossPreference": 0.56,
+        "highTossPreference": 0.7,
         "openSpaceAwareness": 0.95,
         "attackWeights": { "rolling": 0.54, "scissors": 0.46 },
         "attackErrorRate": 0.02,
@@ -328,6 +333,8 @@
         "servePowerRange": [0.88, 1.0],
         "serveAimSkill": 0.93,
         "feintServeRate": 0.2,
+        "feintAttackRate": 0.22,
+        "attackOpenSpaceRate": 0.3,
         "serveWaitDelay": 0.68
       }
     },
@@ -373,7 +380,7 @@
         "moveSpeedScale": 1.0,
         "receiveReach": 1.82,
         "receiveMissRate": 0.02,
-        "highTossPreference": 0.5,
+        "highTossPreference": 0.7,
         "openSpaceAwareness": 0.98,
         "attackWeights": { "rolling": 0.65, "scissors": 0.35 },
         "attackErrorRate": 0.01,
@@ -383,6 +390,8 @@
         "servePowerRange": [0.92, 1.0],
         "serveAimSkill": 0.96,
         "feintServeRate": 0.1,
+        "feintAttackRate": 0.24,
+        "attackOpenSpaceRate": 0.4,
         "serveWaitDelay": 0.62
       }
     }

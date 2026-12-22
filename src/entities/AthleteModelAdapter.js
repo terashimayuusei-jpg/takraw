@@ -1791,7 +1791,7 @@ export class AthleteModelAdapter {
     const leadLift = AthleteModelAdapter._bell(p, 0.12, 0.24, 0.37);
     const strike = AthleteModelAdapter._bell(p, 0.26, 0.38, 0.52);
     // インパクトの瞬間に右脚を外旋させ、足の裏をこちら（カメラ側）へ向ける
-    const impactTurnOut = AthleteModelAdapter._bell(p, 0.29, 0.38, 0.2);
+    const impactTurnOut = AthleteModelAdapter._bell(p, 0.29, 0.38, 0.52);
     const recline = AthleteModelAdapter._bell(p, 0.13, 0.37, 0.56);
     const fallBrace = AthleteModelAdapter._bell(p, 0.46, 0.72, 0.92);
     const groundCollapse = AthleteModelAdapter._bell(p, 0.68, 0.83, 0.99);
@@ -2342,7 +2342,7 @@ export class AthleteModelAdapter {
     b.kneeL.rotation.set(pose.kneeL[0], pose.kneeL[1], pose.kneeL[2]);
     b.ankleL.rotation.set(pose.ankleL[0], pose.ankleL[1], pose.ankleL[2]);
 
-    b.hipR.rotation.set(pose.hipR[0], 0.58, pose.hipR[2]);
+    b.hipR.rotation.set(pose.hipR[0], pose.hipR[1], pose.hipR[2]);
     b.kneeR.rotation.set(pose.kneeR[0], pose.kneeR[1], pose.kneeR[2]);
     b.ankleR.rotation.set(pose.ankleR[0], pose.ankleR[1], pose.ankleR[2]);
   }

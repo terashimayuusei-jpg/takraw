@@ -35,6 +35,7 @@ export const MATCH_RULES = Object.freeze({
 const REASON_PRESENTATION = Object.freeze({
   ROLLING_SPIKE: { title: 'ROLLING SPIKE!', color: '#fde047' },
   SCISSORS_SPIKE: { title: 'SCISSORS SPIKE!', color: '#38bdf8' },
+  FEINT_ATTACK: { title: 'FEINT DROP!', color: '#34d399' },
   BLAST_THROUGH: { title: 'BLAST THROUGH!', color: '#fb7185' },
   SHUTOUT_BLOCK: { title: 'SHUTOUT BLOCK!', color: '#f97316' },
   SERVICE_ACE: { title: 'SERVICE ACE!', color: '#facc15' },
@@ -941,7 +942,7 @@ const origin = {
     const liftBonus = Math.max(-0.08, Math.min(0.36, ((jmp - 58) / 42) * 0.34));
     const liftRatio = Math.max(0, Math.min(1.25, baseElev / 0.85));
     const totalElev = Math.max(0, baseElev + liftBonus * liftRatio);
-    return 1.35 + totalElev * 2.55;
+    return Math.min(4.5, 1.35 + totalElev * 2.06);
   }
 
   /**
@@ -1038,8 +1039,8 @@ const origin = {
         timingGrade = 'NORMAL';
       }
 
-      // キャラの到達高さが上限になる（タイミングよく飛ばないと高打点が出ない）
-      effectiveStrikeY = Math.max(1.25, Math.min(sample.y, actorReachY + 0.18));
+      // キャラの到達高さが上限になる（最大4.5mまで）
+      effectiveStrikeY = Math.max(1.25, Math.min(4.5, sample.y, actorReachY + 0.18));
       this.pendingJump = null;
     }
 
@@ -1092,8 +1093,8 @@ const origin = {
       actors?.[team]?.[attackerRole]?.stats || { POW: 72, JMP: 72, SPD: 65, FLX: 65 }
     );
 
-    // 実際に動いているボールの高さと、ジャンプ到達上限の低い方を打点にする
-    const strikeY = Math.max(1.25, Math.min(sample.y, pending.lockedHeight));
+    // 実際に動いているボールの高さと、ジャンプ到達上限の低い方を打点にする（最大4.5m）
+    const strikeY = Math.max(1.25, Math.min(4.5, sample.y, pending.lockedHeight));
     const origin = {
       x: sample.x,
       y: strikeY,
@@ -1132,13 +1133,19 @@ const origin = {
     this.tossTarget = null;
     this.pendingJump = null;
 
-    this.lastShotTag = pending.attackType === 'rolling' ? 'ROLLING_SPIKE' : 'SCISSORS_SPIKE';
+    const isFeintAttack = traj.shotType === 'FEINT_ATTACK';
+    this.lastShotTag = isFeintAttack
+      ? 'FEINT_ATTACK'
+      : pending.attackType === 'rolling'
+        ? 'ROLLING_SPIKE'
+        : 'SCISSORS_SPIKE';
 
     this._emit({
       type: 'ATTACK_LAUNCHED',
       team,
       role: attackerRole,
       attackType: pending.attackType,
+      isFeint: isFeintAttack,
       timingGrade: pending.timingGrade,
       timingQuality: pending.timingQuality,
       origin,
@@ -1245,6 +1252,8 @@ const origin = {
       this.stats[winner].rolling += 1;
     } else if (reason === 'SCISSORS_SPIKE') {
       this.stats[winner].scissors += 1;
+    } else if (reason === 'FEINT_ATTACK') {
+      this.stats[winner].tap += 1;
     } else if (reason === 'SHUTOUT_BLOCK') {
       this.stats[winner].block += 1;
     } else if (reason === 'SERVICE_ACE') {

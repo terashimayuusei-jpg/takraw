@@ -392,14 +392,11 @@ const localState = {
   queuedAttackReceive: null, // { timer, role, timingQuality, timingGrade }
   queuedServeReceive: null, // { timer, role, timingQuality, timingGrade }
   lastAimInput: { x: 0, z: 0, holdTimer: 0 }, // ※項目4のアタック打ち分け用
-  attackRecoveryTimer: 0,      // ← 追加
-  attackRecoveryRole: null,    // ← 追加
-  attackRecoveryTimer: 0,      // ← 追加
-  attackRecoveryRole: null,    // ← 追加
-  killerServeCrouchBroken: false,    // ← 追加
-  oppKillerServeCrouchBroken: false, // ← 追加
-  playerEffects: { tekong: null, feeder: null, killer: null }, // ← 追加
-  playerEffects: { tekong: null, feeder: null, killer: null }, // ← 追加
+  attackRecoveryTimer: 0,
+  attackRecoveryRole: null,
+  killerServeCrouchBroken: false,
+  oppKillerServeCrouchBroken: false,
+  playerEffects: { tekong: null, feeder: null, killer: null },
   // 得点着弾後の視覚バウンド演出
   bounceActive: false,
   bouncePos: new THREE.Vector3(),
@@ -434,7 +431,7 @@ function buildActorsSnapshot() {
     strikeHeight:
       typeof athlete.getAttackStrikeHeight === 'function'
         ? athlete.getAttackStrikeHeight()
-        : 1.35 + athlete.getTotalJumpElevation() * 2.55,
+        : Math.min(4.5, 1.35 + athlete.getTotalJumpElevation() * 2.06),
     stats: athlete.stats,
   });
   
@@ -1158,7 +1155,10 @@ function handleMatchEvent(ev) {
 
       if (ev.team === 'opponent') {
         // 相手サーブ飛来 → 画面タップ式サーブレシーブモードへ切替
-        const assigned = playerTeam.autoSelectForTouch(0, ev.trajectory.target);
+        const assigned = playerTeam.autoSelectForTouch(0, ev.trajectory.target, {
+          isServeReceive: true,
+          isFeintServe: ev.trajectory?.shotType === 'FEINT_SERVE',
+        });
         inputAdapter.setGestureMode('receive_tap');
         hud.setMode('receive_tap');
         hud.setStatus('TAP RECEIVE!', assigned.role);
@@ -1349,12 +1349,10 @@ function handleMatchEvent(ev) {
             ? 'ボールが高すぎる！遅めに飛べ！'
             : '跳びすぎた！早めに打て！';
         hud.showCallout('WHIFF!', msg, '#f87171', 750);
+        localState.attackRecoveryTimer = ATTACK_RECOVERY.WHIFFED;
+        localState.attackRecoveryRole = ev.role || 'killer';
       }
       break;
-      if (ev.team === 'player') {
-      localState.attackRecoveryTimer = ATTACK_RECOVERY.WHIFFED;
-      localState.attackRecoveryRole = ev.role || 'killer';
-      }
     }
 
     case 'ATTACK_LAUNCHED': {

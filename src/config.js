@@ -70,7 +70,7 @@ export const TOSS = Object.freeze({
  */
 export const ATTACKS = Object.freeze({
   SCISSORS: { minHeight: 1.45, maxHeight: 3.85, flightTime: 0.6 },
-  ROLLING: { minHeight: 2.5, maxHeight: 4.95, flightTime: 0.44 },
+  ROLLING: { minHeight: 2.5, maxHeight: 4.5, flightTime: 0.44 },
 });
 
 /**

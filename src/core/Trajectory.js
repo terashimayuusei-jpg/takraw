@@ -168,9 +168,9 @@ export function getAttackAvailability(ballHeight, attackerStats = null) {
   const jmpHeightBonus = Math.max(0, (jmpNorm - 0.6) * 0.85);
 
   const scissorsMin = 1.45;
-  const scissorsMax = Math.max(ATTACKS.SCISSORS.maxHeight, 3.85) + jmpHeightBonus * 0.7;
+  const scissorsMax = Math.min(4.5, Math.max(ATTACKS.SCISSORS.maxHeight, 3.85) + jmpHeightBonus * 0.7);
   const rollingMin = Math.max(2.38, ATTACKS.ROLLING.minHeight - Math.max(0, (jmpNorm - 0.75) * 0.35));
-  const rollingMax = Math.max(ATTACKS.ROLLING.maxHeight, 4.95) + jmpHeightBonus;
+  const rollingMax = Math.min(4.5, ATTACKS.ROLLING.maxHeight + jmpHeightBonus);
 
   return {
     ballHeight: h,
@@ -327,6 +327,7 @@ export function createAttackTrajectory(attackType, origin, options = {}) {
   const resolvedType = attackType === 'rolling' ? 'rolling' : 'scissors';
   const {
     aimX = 0,
+    aimZ = 0,
     timingQuality = 0.85,
     targetSide = 'opponent',
     attackerStats = null,
@@ -338,16 +339,45 @@ export function createAttackTrajectory(attackType, origin, options = {}) {
   const flxNorm = normStat(attackerStats, 'FLX', 64);
   const tq = clamp(timingQuality, 0.5, 1.0);
 
-  const effectiveOriginY = origin.y + Math.max(0, (jmpNorm - 0.65) * 0.45);
+  // 最大打点は 4.5m に制限
+  const effectiveOriginY = Math.min(4.5, origin.y + Math.max(0, (jmpNorm - 0.65) * 0.45));
   const strikeOrigin = { x: origin.x, y: effectiveOriginY, z: origin.z };
+
+  // 下スティック入力でフェイントアタック（下入力＝負の値）
+  const isFeintAttack = aimZ <= -0.35;
 
   let targetX = 0;
   let targetZ = sideSign * 4.0;
   let flightTime = 0.62;
   let shotLabel = 'SCISSORS';
   let extraGravity = 0;
+  let effPower = Math.round((attackerStats?.POW ?? 68) * (0.84 + tq * 0.22));
 
-  if (resolvedType === 'scissors') {
+  if (isFeintAttack) {
+    const feintStrength = clamp((-aimZ - 0.35) / 0.65, 0, 1);
+    // 下スティック入力と同時の横入力は aimX が小さくなりやすいため補正してライン際まで振る
+    const boostedAimX = clamp(aimX * 1.45, -1, 1);
+    const maxFeintX = COURT.HALF_WIDTH - 0.05;
+    const widthRange = maxFeintX * (0.86 + flxNorm * 0.14);
+    targetX = clamp(boostedAimX * widthRange, -maxFeintX, maxFeintX);
+    // 下に引くほどネット際へ短く落とす（約1.4m〜2.45m）
+    const depth = clamp(2.45 - feintStrength * 1.0, 1.4, 2.55);
+    targetZ = sideSign * depth;
+
+    // 打点からふわっと上に浮き上がる山なり（目標の頂点高さ）から滞空時間を逆算
+    const clearY = NET.HEIGHT + PHYSICS.BALL_RADIUS;
+    const arcLift =  feintStrength * 0.25; // 打点より +0.65〜0.90m 上へ浮かせる
+    const minApexY = clearY + 0.9 + feintStrength * 0.25; // 低打点でもネット上 +0.90〜1.15m を確保
+    const desiredApexY = Math.max(strikeOrigin.y + arcLift, minApexY);
+
+    const g = PHYSICS.GRAVITY;
+    const vy = Math.sqrt(2 * g * Math.max(0.12, desiredApexY - strikeOrigin.y));
+    const calcFlightTime = (vy + Math.sqrt(vy * vy + 2 * g * Math.max(0.1, strikeOrigin.y))) / g;
+    flightTime = clamp(calcFlightTime, 0.85, 1.45);
+    extraGravity = 0;
+    shotLabel = 'FEINT_ATTACK';
+    effPower = Math.round(38 + flxNorm * 14);
+  } else if (resolvedType === 'scissors') {
     const widthRange = 2.35 + flxNorm * 0.52;
     const defaultCross = origin.x >= 0 ? -1.6 : 1.6;
     targetX = clamp(Math.abs(aimX) > 0.12 ? aimX * widthRange : defaultCross, -2.85, 2.85);
@@ -376,8 +406,7 @@ export function createAttackTrajectory(attackType, origin, options = {}) {
     shotLabel = 'ROLLING';
   }
 
-  flightTime = clamp(flightTime, 0.32, 1.1);
-  const effPower = Math.round((attackerStats?.POW ?? 68) * (0.84 + tq * 0.22));
+  flightTime = clamp(flightTime, 0.32, 1.4);
 
   let traj = createTrajectory(strikeOrigin, { x: targetX, y: 0, z: targetZ }, flightTime, {
     shotType: shotLabel,
@@ -398,9 +427,58 @@ export function createAttackTrajectory(attackType, origin, options = {}) {
     });
   }
 
+  // ネット通過時の高さを必ず 3.2m 以下に落とす（山なりフェイントは対象外）
+  const maxNetY = 3.2;
+  if (!isFeintAttack && traj.netCheck.crossesNet && traj.netCheck.yAtNet > maxNetY) {
+    const z0 = Math.max(0.1, Math.abs(strikeOrigin.z));
+    let absZ1 = Math.abs(targetZ);
+
+    // 高打点時は直線でも 3.2m 以下を通る角度になるよう着弾奥行きを詰める
+    const lineCap = maxNetY - 0.14;
+    if (strikeOrigin.y > lineCap) {
+      const maxDepth = z0 * (lineCap / (strikeOrigin.y - lineCap));
+      absZ1 = Math.min(absZ1, Math.max(0.75, maxDepth));
+      targetZ = sideSign * absZ1;
+    }
+
+    const alpha = z0 / (z0 + absZ1);
+    const oneMinusAlpha = 1 - alpha;
+    const gTotal = PHYSICS.GRAVITY + extraGravity;
+    const archBudget = maxNetY - strikeOrigin.y * oneMinusAlpha;
+
+    if (archBudget > 0.02) {
+      const maxFlightT = Math.sqrt(
+        (2 * archBudget) / Math.max(0.1, gTotal * alpha * oneMinusAlpha)
+      );
+      flightTime = clamp(Math.min(flightTime, maxFlightT), 0.22, 1.1);
+    } else {
+      flightTime = clamp(flightTime, 0.22, 0.34);
+    }
+
+    traj = createTrajectory(strikeOrigin, { x: targetX, y: 0, z: targetZ }, flightTime, {
+      shotType: shotLabel,
+      attackType: resolvedType,
+      power: effPower,
+      extraGravity,
+    });
+
+    // 安全補正：まだ 3.2m を超える場合は追加重力・滞空・奥行きを詰めて確実に収める
+    for (let i = 0; i < 5 && traj.netCheck.crossesNet && traj.netCheck.yAtNet > maxNetY; i++) {
+      extraGravity *= 0.5;
+      absZ1 = Math.max(0.65, absZ1 * 0.86);
+      targetZ = sideSign * absZ1;
+      flightTime = Math.max(0.22, flightTime * 0.9);
+      traj = createTrajectory(strikeOrigin, { x: targetX, y: 0, z: targetZ }, flightTime, {
+        shotType: shotLabel,
+        attackType: resolvedType,
+        power: effPower,
+        extraGravity,
+      });
+    }
+  }
+
   return traj;
 }
-
 /**
  * ネット通過時の空間ブロック衝突＆POW vs JMP/POW 突破判定
  */
@@ -448,7 +526,14 @@ export function evaluateBlockCollision(trajectory, blocker, attackerStats = null
   const isCoreHit = dx <= blockHalfWidth * 0.55 && heightMargin >= 0.1;
   const attackType = trajectory.attackType;
 
-  const typePowerBonus = attackType === 'rolling' ? 16 : attackType === 'scissors' ? 6 : 0;
+  const isFeintAttack = trajectory.shotType === 'FEINT_ATTACK';
+  const typePowerBonus = isFeintAttack
+    ? -28
+    : attackType === 'rolling'
+      ? 16
+      : attackType === 'scissors'
+        ? 6
+        : 0;
   const attackForce = atkPowNorm * 100 + atkJmpNorm * 14 + typePowerBonus;
   const blockStrength =
     blkPowNorm * 46 +

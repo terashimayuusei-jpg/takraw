@@ -13,6 +13,7 @@ const STAT_KEYS = ['POW', 'JMP', 'SPD', 'FLX'];
 const ROLES = ['tekong', 'feeder', 'killer'];
 const MAX_STAT_VALUE = 100;
 const INITIAL_BONUS_EXP = 150;
+const DEBUG_UNLOCK_ALL_STAGES = false; // デバッグ用：false で通常の開放判定に戻す
 
 const ROLE_META = Object.freeze({
   tekong: { label: 'TEKONG', short: 'TK', ja: 'サーバー / 後衛', color: '#E8B931' },
@@ -698,7 +699,7 @@ export class MenuFlow {
         moveSpeedScale: lerp(0.66, 0.97, level),
         receiveReach: lerp(1.25, 1.74, level),
         receiveMissRate: lerp(0.28, 0.04, level),
-        highTossPreference: 0.48,
+        highTossPreference: 0.8,
         openSpaceAwareness: lerp(0.3, 0.92, level),
         attackWeights: { rolling: lerp(0.3, 0.6, level), scissors: lerp(0.7, 0.4, level) },
         attackErrorRate: lerp(0.16, 0.02, level),
@@ -726,6 +727,7 @@ export class MenuFlow {
 
   _isStageVisible(stage) {
     if (!stage) return false;
+    if (DEBUG_UNLOCK_ALL_STAGES) return true;
     if (stage.id === 'stage_7_alien') {
       return this.saveData.clearedStageIds.includes('stage_6_thailand');
     }
@@ -878,7 +880,7 @@ export class MenuFlow {
 
     const nextStage =
       stageIdx + 1 < this.stages.length &&
-      stageIdx + 1 <= this.saveData.highestUnlockedStageIndex
+      (DEBUG_UNLOCK_ALL_STAGES || stageIdx + 1 <= this.saveData.highestUnlockedStageIndex)
         ? this.stages[stageIdx + 1]
         : null;
 
@@ -1394,7 +1396,8 @@ export class MenuFlow {
 
   _renderTourScreen() {
     const selectedStage = this.getStageByIndex(this.selectedStageIndex);
-    const isSelectedUnlocked = this.selectedStageIndex <= this.saveData.highestUnlockedStageIndex;
+    const isSelectedUnlocked =
+      DEBUG_UNLOCK_ALL_STAGES || this.selectedStageIndex <= this.saveData.highestUnlockedStageIndex;
     const isSelectedCleared =
       selectedStage && this.saveData.clearedStageIds.includes(selectedStage.id);
     const baseExp = STAGE_BASE_EXP[this.selectedStageIndex] ?? 220;
@@ -1407,7 +1410,8 @@ export class MenuFlow {
     const stageRowsHtml = this.stages
       .map((stage, idx) => {
         if (!this._isStageVisible(stage)) return '';
-        const unlocked = idx <= this.saveData.highestUnlockedStageIndex;
+        const unlocked =
+          DEBUG_UNLOCK_ALL_STAGES || idx <= this.saveData.highestUnlockedStageIndex;
         const cleared = this.saveData.clearedStageIds.includes(stage.id);
         const active = idx === this.selectedStageIndex;
         const jersey = toCssColor(stage.uniform?.jerseyColor, '#E8B931');
@@ -1883,20 +1887,17 @@ export class MenuFlow {
         }
         this.saveData.exp -= cost;
         const unlockedTitles = this._evaluateTitles();
-        this._persistSave();
-    if (unlockedTitles.length > 0) {
-        this.showToast(`TITLE UNLOCKED: 【${unlockedTitles[0].name}】`, unlockedTitles[0].color);
-        } else {
-        this.showToast(`${selectedChar?.name} UPGRADE SAVED`, '#C6F91F');
-        }
         this.pendingDeltas = this._emptyStatBlock();
         this._persistSave();
-        
 
         if (this.onLineupChanged) {
           this.onLineupChanged(this.getActiveLineupCharacters());
         }
-        this.showToast(`${selectedChar?.name} UPGRADE SAVED`, '#C6F91F');
+        if (unlockedTitles.length > 0) {
+          this.showToast(`TITLE UNLOCKED: 【${unlockedTitles[0].name}】`, unlockedTitles[0].color);
+        } else {
+          this.showToast(`${selectedChar?.name} UPGRADE SAVED`, '#C6F91F');
+        }
         this._renderTeamScreen();
       };
     }
