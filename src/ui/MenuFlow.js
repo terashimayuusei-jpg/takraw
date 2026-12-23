@@ -9,13 +9,16 @@
  */
 
 import { AuthService } from '../core/AuthService.js';
+import { MINIGAME_DEFS, getMinigameDef } from '../minigame/minigameConfig.js';
 
 const SAVE_STORAGE_KEY = 'sepak_takraw_3d_save_v1';
+const MINIGAME_RANK_STORAGE_KEY = 'sepak_takraw_3d_mg_rankings_v1';
 const STAT_KEYS = ['POW', 'JMP', 'SPD', 'FLX'];
 const ROLES = ['tekong', 'feeder', 'killer'];
 const MAX_STAT_VALUE = 100;
 const INITIAL_BONUS_EXP = 150;
 const DEBUG_UNLOCK_ALL_STAGES = false; // デバッグ用：false で通常の開放判定に戻す
+const DEBUG_UNLOCK_ALL_CHARACTERS = true; // デバッグ用：true で全キャラ解放（false で通常の解放判定に戻す）
 
 const ROLE_META = Object.freeze({
   tekong: { label: 'TEKONG', short: 'TK', ja: 'サーバー / 後衛', color: '#E8B931' },
@@ -295,6 +298,8 @@ export class MenuFlow {
     onScreenChanged = null,
     onAuthChanged = null,
     getMatchSnapshot = null,
+    onStartMinigame = null,
+    isMinigameActive = null,
   }) {
     this.characters = characters;
     this.stages = stages;
@@ -307,6 +312,9 @@ export class MenuFlow {
     this.onScreenChanged = onScreenChanged;
     this.onAuthChanged = onAuthChanged;
     this.getMatchSnapshot = getMatchSnapshot;
+    this.onStartMinigame = onStartMinigame;
+    this.isMinigameActive = isMinigameActive;
+    this.lastMinigameResult = null;
 
     this.auth = new AuthService({
       onSyncError: (msg, { status } = {}) => {
@@ -393,6 +401,12 @@ export class MenuFlow {
       online: { matches: 0, wins: 0 },
       records: { wins: 0, losses: 0 },
       bestSurvivalStreak: 0,
+      minigameBestScores: {
+        attack_strikeout: 0,
+        serve_receive: 0,
+        target_toss: 0,
+      },
+      claimedMinigameRewards: [],
     };
   }
 
@@ -413,13 +427,29 @@ export class MenuFlow {
         unlockedSet.add(ch.id);
       }
     }
+    const mgBest = {
+      attack_strikeout: Math.max(0, Math.floor(Number(parsed.minigameBestScores?.attack_strikeout) || 0)),
+      serve_receive: Math.max(0, Math.floor(Number(parsed.minigameBestScores?.serve_receive) || 0)),
+      target_toss: Math.max(0, Math.floor(Number(parsed.minigameBestScores?.target_toss) || 0)),
+    };
+    for (const def of MINIGAME_DEFS) {
+      for (const r of def.rewards) {
+        if ((mgBest[def.id] || 0) >= r.score && this.charMap.has(r.characterId)) {
+          unlockedSet.add(r.characterId);
+        }
+      }
+    }
     const validUnlocked = [...unlockedSet].filter((id) => this.charMap.has(id));
 
     const lineup = { ...fallback.lineup };
     for (const role of ROLES) {
       const candidateId = parsed.lineup?.[role];
       const char = this.charMap.get(candidateId);
-      if (char && char.role === role && unlockedSet.has(candidateId)) {
+      if (
+        char &&
+        char.role === role &&
+        (DEBUG_UNLOCK_ALL_CHARACTERS || unlockedSet.has(candidateId))
+      ) {
         lineup[role] = candidateId;
       }
     }
@@ -497,6 +527,10 @@ export class MenuFlow {
         matches: Math.max(0, Number(parsed.online?.matches) || 0),
         wins: Math.max(0, Number(parsed.online?.wins) || 0),
       },
+      minigameBestScores: mgBest,
+      claimedMinigameRewards: Array.isArray(parsed.claimedMinigameRewards)
+        ? [...new Set(parsed.claimedMinigameRewards.filter((k) => typeof k === 'string'))]
+        : [],
     };
   }
 
@@ -636,6 +670,26 @@ export class MenuFlow {
         wins: Math.max(base.online?.wins || 0, guest.online?.wins || 0),
       },
       bestSurvivalStreak: Math.max(base.bestSurvivalStreak || 0, guest.bestSurvivalStreak || 0),
+      minigameBestScores: {
+        attack_strikeout: Math.max(
+          base.minigameBestScores?.attack_strikeout || 0,
+          guest.minigameBestScores?.attack_strikeout || 0
+        ),
+        serve_receive: Math.max(
+          base.minigameBestScores?.serve_receive || 0,
+          guest.minigameBestScores?.serve_receive || 0
+        ),
+        target_toss: Math.max(
+          base.minigameBestScores?.target_toss || 0,
+          guest.minigameBestScores?.target_toss || 0
+        ),
+      },
+      claimedMinigameRewards: [
+        ...new Set([
+          ...(base.claimedMinigameRewards || []),
+          ...(guest.claimedMinigameRewards || []),
+        ]),
+      ],
     });
   }
 
@@ -967,6 +1021,16 @@ export class MenuFlow {
     return this.stages.filter((s) => this._isStageVisible(s));
   }
 
+  getVisibleStages() {
+    return this.stages.filter((s) => this._isStageVisible(s));
+  }
+
+  _isCharacterUnlocked(charId) {
+    if (!charId || !this.charMap.has(charId)) return false;
+    if (DEBUG_UNLOCK_ALL_CHARACTERS) return true;
+    return this.saveData.unlockedCharacterIds.includes(charId);
+  }
+
   /* ========================================================================
    * 試合結果記録（EXP付与・次ステージ解放・選手解放・リザルト表示）
    * ======================================================================== */
@@ -1195,6 +1259,19 @@ export class MenuFlow {
     this.inMatchMenuBtn.className = 'is-hidden';
     this.inMatchMenuBtn.innerHTML = `<span class="st-burger"></span><span>MENU</span>`;
     this.inMatchMenuBtn.addEventListener('click', () => {
+      if (this.isMinigameActive?.()) {
+        this._showConfirmModal(
+          'MINIGAME PAUSE',
+          'ミニゲームを中断して選択画面へ戻りますか？（今回の記録は保存されません）',
+          '選択画面へ戻る',
+          () => {
+            if (this.onReturnToMenu) this.onReturnToMenu();
+            this.showScreen('minigame');
+          }
+        );
+        return;
+      }
+
       const snap = this.getMatchSnapshot ? this.getMatchSnapshot() : null;
       const scoredPoints = snap?.stats?.player?.points || 0;
       const retireExp = Math.min(100, scoredPoints * 5);
@@ -2099,6 +2176,12 @@ export class MenuFlow {
       case 'result':
         this._renderResultScreen();
         break;
+      case 'minigame':
+        this._renderMinigameScreen();
+        break;
+      case 'minigame_result':
+        this._renderMinigameResultScreen();
+        break;
       default:
         break;
     }
@@ -2191,8 +2274,32 @@ export class MenuFlow {
               </button>
             </div>
 
+            <div class="st-nav-split">
+              <button type="button" class="st-nav-item" data-action="go-minigame">
+                <span class="st-nav-index">04</span>
+                <span class="st-nav-body">
+                  <span class="st-nav-label">MINIGAMES</span>
+                  <span class="st-nav-sub">特訓ミニゲーム3種・限定キャラ6体解放</span>
+                </span>
+                <span class="st-nav-right">
+                  <span class="st-nav-stat">${(() => {
+                    const done = MINIGAME_DEFS.reduce(
+                      (acc, d) => acc + d.rewards.filter((r) => (this.saveData.minigameBestScores?.[d.id] || 0) >= r.score).length,
+                      0
+                    );
+                    return `REWARD ${done}/6`;
+                  })()}</span>
+                  ${svgArrowRight(16)}
+                </span>
+              </button>
+              <button type="button" class="st-nav-rank-btn" data-action="open-minigame-ranking">
+                <span>RANK</span>
+                <strong>${svgCrown(13)}</strong>
+              </button>
+            </div>
+
             <button type="button" class="st-nav-item is-locked" data-action="go-online">
-              <span class="st-nav-index">04</span>
+              <span class="st-nav-index">05</span>
               <span class="st-nav-body">
                 <span class="st-nav-label">ONLINE MATCH</span>
                 <span class="st-nav-sub">リアルタイム通信対戦</span>
@@ -2212,8 +2319,13 @@ export class MenuFlow {
               <button type="button" class="st-link-info" data-action="show-controls">
                 CONTROLS
               </button>
-              <button type="button" class="st-link-danger" data-action="reset-save">
-                RESET SAVE
+              <button
+                type="button"
+                class="st-foot-auth-btn ${authProfile.isLoggedIn ? 'is-logged-in' : ''}"
+                data-action="open-auth"
+              >
+                <span class="st-foot-auth-dot"></span>
+                <span>${authProfile.isLoggedIn ? authProfile.playerName : 'LOGIN / 新規登録'}</span>
               </button>
             </div>
           </div>
@@ -2224,14 +2336,6 @@ export class MenuFlow {
             <span class="st-live-dot"></span>
             <span>LIVE COURT PREVIEW</span>
           </div>
-          <button
-            type="button"
-            class="st-auth-chip ${authProfile.isLoggedIn ? 'is-logged-in' : ''}"
-            data-action="open-auth"
-          >
-            <span class="st-auth-chip-label">${authProfile.isLoggedIn ? 'ACCOUNT' : 'GUEST MODE'}</span>
-            <strong class="st-auth-chip-name">${authProfile.isLoggedIn ? authProfile.playerName : 'LOGIN / 登録'}</strong>
-          </button>
           <div class="st-regu-card">
             <div class="st-regu-card-head">
               <span>ACTIVE REGU</span>
@@ -2272,22 +2376,17 @@ export class MenuFlow {
         this._showAuthModal('login');
       }
     };
-    this.overlayEl.querySelector('[data-action="reset-save"]').onclick = () => {
-      const targetDesc = authProfile.isLoggedIn
-        ? `アカウント「${authProfile.playerName}」の解放状況・EXP・能力強化を初期状態に戻します（アカウント登録は維持）。`
-        : '解放済みステージ・選手・所持EXP・能力強化をすべて初期状態に戻します。';
-      this._showConfirmModal(
-        'RESET SAVE DATA',
-        targetDesc,
-        '完全に初期化',
-        () => this.resetSaveData()
-      );
-    };
     this.overlayEl.querySelector('[data-action="go-survival"]').onclick = () => {
       this._startSurvivalMatch(true);
     };
     this.overlayEl.querySelector('[data-action="open-survival-ranking"]').onclick = () => {
       this._showSurvivalRankingModal();
+    };
+    this.overlayEl.querySelector('[data-action="go-minigame"]').onclick = () => {
+      this.showScreen('minigame');
+    };
+    this.overlayEl.querySelector('[data-action="open-minigame-ranking"]').onclick = () => {
+      this._showMinigameRankingModal(MINIGAME_DEFS[0].id);
     };
   }
 
@@ -2373,23 +2472,24 @@ export class MenuFlow {
 
     this.overlayEl.innerHTML = `
       <div class="st-page-shell st-enter">
-        <header class="st-header">
+        <header class="st-header st-header-team">
           <div class="st-header-left">
             <button type="button" class="st-back-btn" data-action="back">
               ${svgArrowLeft(14)}<span>TITLE</span>
             </button>
             <div class="st-header-title">
-              <span class="st-header-kicker">CHAMPIONSHIP CIRCUIT</span>
-              <h2>WORLD TOUR <em>${this.saveData.clearedStageIds.length}/${this.getVisibleStages().length}</em></h2>
+              <span class="st-header-kicker">WORLD CIRCUIT // STAGE SELECT</span>
+              <h2>WORLD TOUR</h2>
             </div>
-          </div>
-          <div class="st-header-right">
-            <div class="st-exp-chip">
-              <span>EXP</span><strong>${this.saveData.exp.toLocaleString()}</strong>
+            <div class="st-team-header-tools">
+              <div class="st-exp-chip">
+                <span>EXP</span>
+                <strong>${this.saveData.exp.toLocaleString()}</strong>
+              </div>
+              <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="go-team">
+                REGU &amp; TRAINING ${svgArrowRight(13)}
+              </button>
             </div>
-            <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="go-team">
-              REGU &amp; TRAINING
-            </button>
           </div>
         </header>
 
@@ -2530,7 +2630,7 @@ export class MenuFlow {
     const roleCandidates = this.characters.filter((c) => c.role === activeRole);
     const candidateListHtml = roleCandidates
       .map((c) => {
-        const unlocked = this.saveData.unlockedCharacterIds.includes(c.id);
+        const unlocked = this._isCharacterUnlocked(c.id);
         const equipped = c.id === selectedCharId;
         const unlockStage = c.unlockStageId ? this.stageMap.get(c.unlockStageId) : null;
         const eff = this.getCharacterEffectiveStats(c.id);
@@ -2605,7 +2705,7 @@ export class MenuFlow {
 
     this.overlayEl.innerHTML = `
       <div class="st-page-shell st-enter">
-        <header class="st-header">
+        <header class="st-header st-header-team">
           <div class="st-header-left">
             <button type="button" class="st-back-btn" data-action="back">
               ${svgArrowLeft(14)}<span>TITLE</span>
@@ -2614,22 +2714,22 @@ export class MenuFlow {
               <span class="st-header-kicker">SQUAD MANAGEMENT &amp; LEVELING</span>
               <h2>REGU &amp; TRAINING</h2>
             </div>
-          </div>
-          <div class="st-header-right">
-            <div class="st-exp-chip ${hasPending ? 'is-spending' : ''}">
-              <span>EXP</span>
-              <strong>${this.saveData.exp.toLocaleString()}</strong>
-              ${hasPending ? `<em class="st-exp-delta">→ ${remainingExp.toLocaleString()}</em>` : ''}
+            <div class="st-team-header-tools">
+              <div class="st-exp-chip ${hasPending ? 'is-spending' : ''}">
+                <span>EXP</span>
+                <strong>${this.saveData.exp.toLocaleString()}</strong>
+                ${hasPending ? `<em class="st-exp-delta">→ ${remainingExp.toLocaleString()}</em>` : ''}
+              </div>
+              <button type="button" class="st-btn st-btn-outline st-btn-sm st-btn-title-ja" data-action="open-title">
+                称号
+              </button>
+              <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="open-uniform">
+                UNIFORM
+              </button>
+              <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="go-tour">
+                WORLD TOUR ${svgArrowRight(13)}
+              </button>
             </div>
-            <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="open-title">
-              TITLE
-            </button>
-            <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="open-uniform">
-              UNIFORM
-            </button>
-            <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="go-tour">
-              WORLD TOUR ${svgArrowRight(13)}
-            </button>
           </div>
         </header>
 
@@ -3061,6 +3161,480 @@ export class MenuFlow {
     if (authFromResBtn) {
       authFromResBtn.onclick = () => this._showAuthModal('register');
     }
+  }
+
+  /* ========================================================================
+   * 5. ミニゲーム（選択・結果・報酬解放・ローカル/クラウドランキング）
+   * ======================================================================== */
+
+  _startMinigame(minigameId) {
+    const bestScore = this.saveData.minigameBestScores?.[minigameId] || 0;
+    this.hideForMatch();
+    if (this.onStartMinigame) {
+      this.onStartMinigame({
+        minigameId,
+        bestScore,
+        lineupCharacters: this.getActiveLineupCharacters(),
+      });
+    }
+  }
+
+  _loadLocalMinigameRankings() {
+    try {
+      const raw = window.localStorage.getItem(MINIGAME_RANK_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  _recordLocalMinigameRanking(minigameId, score) {
+    if (score <= 0) return;
+    const authProfile = this.getAuthProfile();
+    const playerName = authProfile.isLoggedIn ? authProfile.playerName : 'GUEST';
+    const equippedTitleId = this.saveData.equippedTitleId || 'cyber_rookie';
+
+    const all = this._loadLocalMinigameRankings();
+    const list = Array.isArray(all[minigameId]) ? all[minigameId] : [];
+    list.push({
+      playerName,
+      equippedTitleId,
+      score,
+      playedAt: Date.now(),
+    });
+    list.sort((a, b) => (b.score - a.score) || (a.playedAt - b.playedAt));
+    all[minigameId] = list.slice(0, 30);
+
+    try {
+      window.localStorage.setItem(MINIGAME_RANK_STORAGE_KEY, JSON.stringify(all));
+    } catch {
+      // ignore
+    }
+  }
+
+  async _fetchMinigameLeaderboard(minigameId) {
+    if (typeof this.auth?.getMinigameLeaderboard === 'function') {
+      return this.auth.getMinigameLeaderboard({ minigameId, limit: 50 });
+    }
+    const authProfile = this.getAuthProfile();
+    const myName = authProfile.isLoggedIn ? authProfile.playerName : 'GUEST';
+    const all = this._loadLocalMinigameRankings();
+    const rawList = Array.isArray(all[minigameId]) ? all[minigameId] : [];
+    const entries = rawList.map((row, i) => ({
+      rank: i + 1,
+      playerName: row.playerName,
+      equippedTitleId: row.equippedTitleId || 'cyber_rookie',
+      score: row.score,
+      isMe: row.playerName === myName,
+    }));
+    const bestScore = this.saveData.minigameBestScores?.[minigameId] || 0;
+    const meIdx = entries.findIndex((e) => e.isMe);
+    return {
+      ok: true,
+      isLocal: true,
+      totalPlayers: entries.length,
+      entries,
+      me: {
+        rank: meIdx >= 0 ? entries[meIdx].rank : null,
+        bestScore,
+      },
+    };
+  }
+
+  recordAndShowMinigameResult({ minigameId, score }) {
+    const def = getMinigameDef(minigameId);
+    const cleanScore = Math.max(0, Math.floor(Number(score) || 0));
+    if (!this.saveData.minigameBestScores) {
+      this.saveData.minigameBestScores = {
+        attack_strikeout: 0,
+        serve_receive: 0,
+        target_toss: 0,
+      };
+    }
+    if (!Array.isArray(this.saveData.claimedMinigameRewards)) {
+      this.saveData.claimedMinigameRewards = [];
+    }
+
+    const prevBest = this.saveData.minigameBestScores[def.id] || 0;
+    const isNewBest = cleanScore > prevBest;
+    if (isNewBest) {
+      this.saveData.minigameBestScores[def.id] = cleanScore;
+    }
+
+    const baseExp = cleanScore * (def.expPerPoint || 8);
+    const newBestBonus = isNewBest && cleanScore > 0 ? 50 : 0;
+    let milestoneBonus = 0;
+    const newlyUnlockedChars = [];
+
+    for (const r of def.rewards) {
+      const rewardKey = `${def.id}:${r.tier}`;
+      if (this.saveData.minigameBestScores[def.id] >= r.score) {
+        if (!this.saveData.claimedMinigameRewards.includes(rewardKey)) {
+          this.saveData.claimedMinigameRewards.push(rewardKey);
+          milestoneBonus += r.bonusExp || 0;
+        }
+        if (!this.saveData.unlockedCharacterIds.includes(r.characterId)) {
+          const ch = this.charMap.get(r.characterId);
+          if (ch) {
+            this.saveData.unlockedCharacterIds.push(r.characterId);
+            newlyUnlockedChars.push(ch);
+          }
+        }
+      }
+    }
+
+    const totalExp = baseExp + newBestBonus + milestoneBonus;
+    this.saveData.exp += totalExp;
+    this._persistSave({ immediate: true });
+    this._recordLocalMinigameRanking(def.id, cleanScore);
+
+    this.lastMinigameResult = {
+      def,
+      score: cleanScore,
+      bestScore: this.saveData.minigameBestScores[def.id],
+      isNewBest,
+      baseExp,
+      newBestBonus,
+      milestoneBonus,
+      totalExp,
+      newBalance: this.saveData.exp,
+      newlyUnlockedChars,
+    };
+    this.showScreen('minigame_result');
+  }
+
+  _renderMinigameScreen() {
+    const itemsHtml = MINIGAME_DEFS.map((def) => {
+      const best = this.saveData.minigameBestScores?.[def.id] || 0;
+      const rewardsHtml = def.rewards
+        .map((r) => {
+          const ch = this.charMap.get(r.characterId);
+          const done = best >= r.score;
+          return `
+            <div class="st-mg-reward-chip ${done ? 'is-done' : ''}">
+              <span class="st-mg-reward-cond">${r.score}${def.unitLabel}</span>
+              <strong class="st-mg-reward-name">${done ? '✓ ' : ''}${ch ? ch.name : r.characterId}</strong>
+              <small class="st-mg-reward-exp">+${r.bonusExp} EXP</small>
+            </div>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="st-mg-entry">
+          <button type="button" class="st-nav-item st-mg-play-btn" data-mg-play="${def.id}">
+            <span class="st-nav-label">${def.nameJa}</span>
+            <span class="st-nav-right">${svgArrowRight(16)}</span>
+          </button>
+          <div class="st-mg-rewards">${rewardsHtml}</div>
+        </div>
+      `;
+    }).join('');
+
+    this.overlayEl.innerHTML = `
+      <div class="st-page-shell st-enter">
+        <header class="st-header">
+          <div class="st-header-left">
+            <button type="button" class="st-back-btn" data-action="back">
+              ${svgArrowLeft(14)}<span>TITLE</span>
+            </button>
+            <div class="st-header-title">
+              <span class="st-header-kicker">TRAINING &amp; CHALLENGE</span>
+              <h2>MINIGAMES</h2>
+            </div>
+          </div>
+          <div class="st-header-right">
+            <div class="st-exp-chip">
+              <span>EXP</span><strong>${this.saveData.exp.toLocaleString()}</strong>
+            </div>
+            <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="open-mg-rank">
+              ${svgCrown(13)} RANKING
+            </button>
+            <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="go-team">
+              REGU &amp; TRAINING
+            </button>
+          </div>
+        </header>
+        <main class="st-mg-menu">
+          <div class="st-mg-stack">${itemsHtml}</div>
+        </main>
+      </div>
+    `;
+
+    this.overlayEl.querySelector('[data-action="back"]').onclick = () => this.showScreen('title');
+    this.overlayEl.querySelector('[data-action="go-team"]').onclick = () => this.showScreen('team');
+    this.overlayEl.querySelector('[data-action="open-mg-rank"]').onclick = () => {
+      this._showMinigameRankingModal(MINIGAME_DEFS[0].id);
+    };
+    this.overlayEl.querySelectorAll('[data-mg-play]').forEach((btn) => {
+      btn.onclick = () => this._startMinigame(btn.dataset.mgPlay);
+    });
+  }
+
+  _renderMinigameResultScreen() {
+    const res = this.lastMinigameResult;
+    if (!res) {
+      this.showScreen('minigame');
+      return;
+    }
+    const {
+      def,
+      score,
+      bestScore,
+      isNewBest,
+      baseExp,
+      newBestBonus,
+      milestoneBonus,
+      totalExp,
+      newBalance,
+      newlyUnlockedChars,
+    } = res;
+
+    const nextReward = def.rewards.find((r) => bestScore < r.score) || null;
+    const unlockRows = [];
+
+    if (newlyUnlockedChars.length > 0) {
+      for (const ch of newlyUnlockedChars) {
+        unlockRows.push(`
+          <div class="st-unlock-row is-char">
+            <span class="st-unlock-icon">${svgCheck(13)}</span>
+            <span>NEW PLAYER UNLOCKED // <strong>${ch.name} (${ch.nameJa} / ${ROLE_META[ch.role]?.label || ch.role})</strong></span>
+          </div>
+        `);
+      }
+    }
+    if (nextReward) {
+      const nextCh = this.charMap.get(nextReward.characterId);
+      unlockRows.push(`
+        <div class="st-unlock-row is-milestone">
+          <span class="st-unlock-icon">${svgArrowRight(13)}</span>
+          <span>NEXT REWARD // <strong>${nextReward.score}点まであと ${nextReward.score - bestScore}点</strong>（${nextCh ? nextCh.name : nextReward.characterId} / +${nextReward.bonusExp} EXP）</span>
+        </div>
+      `);
+    } else {
+      unlockRows.push(`
+        <div class="st-unlock-row is-champ">
+          <span class="st-unlock-icon">${svgCrown(14)}</span>
+          <span>ALL REWARDS COMPLETED // <strong>全報酬キャラ解放済み</strong></span>
+        </div>
+      `);
+    }
+
+    const authProfile = this.getAuthProfile();
+    if (!authProfile.isLoggedIn && bestScore > 0) {
+      unlockRows.push(`
+        <div class="st-unlock-row is-guest-cta">
+          <span class="st-unlock-icon">${svgCrown(13)}</span>
+          <span class="st-guest-cta-text">ゲスト記録（BEST ${bestScore} ${def.unitLabel}）をクラウドに登録してランキングに参加できます</span>
+          <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="mg-open-auth-from-result">登録 / ログイン</button>
+        </div>
+      `);
+    }
+
+    this.overlayEl.innerHTML = `
+      <div class="st-result-stage st-enter">
+        <div class="st-result-board is-win" style="border-top-color:${def.accentColor}">
+          <div class="st-res-banner">
+            <div class="st-res-banner-left">
+              <div class="st-res-kicker">${def.code} // ${def.name}</div>
+              <div class="st-res-verdict" style="color:${def.accentColor}">${isNewBest ? 'NEW RECORD!' : 'FINISH!'}</div>
+            </div>
+            <div class="st-res-scorebox">
+              <div class="st-res-sets">${score}<span>${def.unitLabel}</span></div>
+              <div class="st-res-setlist"><span class="st-set-pill">BEST <b>${bestScore}</b></span></div>
+            </div>
+          </div>
+
+          <div class="st-unlock-stack">${unlockRows.join('')}</div>
+
+          <div class="st-res-panel">
+            <div class="st-block-label">EXP SETTLEMENT</div>
+            <div class="st-kv"><span>SCORE BONUS (${score} × ${def.expPerPoint})</span><strong>+${baseExp}</strong></div>
+            ${newBestBonus > 0 ? `<div class="st-kv is-gold"><span>NEW RECORD BONUS</span><strong>+${newBestBonus}</strong></div>` : ''}
+            ${milestoneBonus > 0 ? `<div class="st-kv is-gold"><span>MILESTONE REWARD</span><strong>+${milestoneBonus}</strong></div>` : ''}
+            <div class="st-res-total-line">
+              <span>TOTAL EXP</span>
+              <strong>+${totalExp.toLocaleString()}</strong>
+            </div>
+            <div class="st-res-wallet">BALANCE: ${newBalance.toLocaleString()} EXP</div>
+          </div>
+
+          <div class="st-res-actions">
+            <button type="button" class="st-btn st-btn-ghost" data-action="mg-menu">選択画面へ</button>
+            <button type="button" class="st-btn st-btn-outline" data-action="mg-team">育成へ</button>
+            <button type="button" class="st-btn st-btn-outline" data-action="mg-rank">RANKING</button>
+            <button type="button" class="st-btn st-btn-volt" data-action="mg-retry">もう一度挑戦 ${svgArrowRight(14)}</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.overlayEl.querySelector('[data-action="mg-menu"]').onclick = () => this.showScreen('minigame');
+    this.overlayEl.querySelector('[data-action="mg-team"]').onclick = () => this.showScreen('team');
+    this.overlayEl.querySelector('[data-action="mg-rank"]').onclick = () => this._showMinigameRankingModal(def.id);
+    this.overlayEl.querySelector('[data-action="mg-retry"]').onclick = () => this._startMinigame(def.id);
+
+    const authFromMgResBtn = this.overlayEl.querySelector('[data-action="mg-open-auth-from-result"]');
+    if (authFromMgResBtn) {
+      authFromMgResBtn.onclick = () => this._showAuthModal('register');
+    }
+  }
+
+  _showMinigameRankingModal(initialGameId = MINIGAME_DEFS[0].id) {
+    let activeId = initialGameId;
+    let state = { loading: true, error: null, data: null };
+    let cancelled = false;
+    let requestSeq = 0;
+
+    const escapeHtml = (s) =>
+      String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+
+    const renderModal = () => {
+      const def = getMinigameDef(activeId);
+      const authProfile = this.getAuthProfile();
+      const myBest = this.saveData.minigameBestScores?.[def.id] || 0;
+      const myRankData = state.data?.me || null;
+      const tabsHtml = MINIGAME_DEFS.map(
+        (d) => `<button type="button" class="st-auth-tab ${d.id === activeId ? 'is-active' : ''}" data-mg-tab="${d.id}">${d.code} ${escapeHtml(d.nameJa.slice(0, 6))}</button>`
+      ).join('');
+
+      let listHtml = '';
+      if (state.loading) {
+        listHtml = `<div class="st-rank-empty">ランキングを読み込み中...</div>`;
+      } else if (state.error) {
+        listHtml = `<div class="st-auth-msg is-error">${escapeHtml(state.error)}</div>`;
+      } else if (!state.data?.entries?.length) {
+        listHtml = `<div class="st-rank-empty">まだ記録がありません。まずはプレイしてスコアを残そう！</div>`;
+      } else {
+        listHtml = `
+          <div class="st-rank-table">
+            <div class="st-rank-row st-rank-head st-mg-rank-row">
+              <span>#</span>
+              <span>PLAYER</span>
+              <span>SCORE</span>
+            </div>
+            ${state.data.entries
+              .map((entry) => {
+                const titleDef = TITLES.find((t) => t.id === entry.equippedTitleId) || TITLES[0];
+                const medalCls =
+                  entry.rank === 1 ? 'is-gold' : entry.rank === 2 ? 'is-silver' : entry.rank === 3 ? 'is-bronze' : '';
+                return `
+                  <div class="st-rank-row st-mg-rank-row ${entry.isMe ? 'is-me' : ''}">
+                    <span class="st-rank-num ${medalCls}">${entry.rank}</span>
+                    <span class="st-rank-player">
+                      <strong>${escapeHtml(entry.playerName)}</strong>
+                      <small style="color:${titleDef.color}">【${escapeHtml(titleDef.name)}】</small>
+                    </span>
+                    <span class="st-rank-streak">${entry.score}<em>${def.unitLabel}</em></span>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        `;
+      }
+
+      const myBarHtml = authProfile.isLoggedIn
+        ? `
+          <div class="st-rank-mybar">
+            <div>
+              <span class="st-rank-mytag">YOUR RECORD</span>
+              <strong>${escapeHtml(authProfile.playerName)}</strong>
+            </div>
+            <div class="st-rank-mystat">
+              <span>${
+                myRankData?.rank
+                  ? `${myRankData.rank}位 / ${state.data?.totalPlayers || 0}人`
+                  : '記録なし（1点以上で掲載）'
+              }</span>
+              <strong>BEST ${Math.max(myBest, myRankData?.bestScore || 0)} ${def.unitLabel}</strong>
+            </div>
+          </div>
+        `
+        : `
+          <div class="st-rank-mybar is-guest">
+            <div>
+              <span class="st-rank-mytag">GUEST MODE</span>
+              <strong>BEST ${myBest} ${def.unitLabel}（端末内記録）</strong>
+              <small>ログイン・新規登録するとそのままランキングへ参加できます</small>
+            </div>
+            <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="mg-rank-open-auth">
+              登録して参加
+            </button>
+          </div>
+        `;
+
+      this.modalEl.innerHTML = `
+        <div class="st-modal-card st-controls-card st-rank-card">
+          <div class="st-rank-topbar">
+            <div>
+              <div class="st-modal-kicker" style="color:${def.accentColor}">
+                MINIGAME LEADERBOARD ${state.data?.isLocal ? '// LOCAL' : '// CLOUD'}
+              </div>
+              <div class="st-modal-title">${def.nameJa}</div>
+            </div>
+            <button type="button" class="st-auth-mini-btn" data-action="mg-rank-refresh" ${state.loading ? 'disabled' : ''}>更新</button>
+          </div>
+
+          <div class="st-auth-tabs st-mg-rank-tabs">${tabsHtml}</div>
+
+          ${myBarHtml}
+
+          <div class="st-rank-scroll">${listHtml}</div>
+
+          <div class="st-modal-actions">
+            <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="close">閉じる</button>
+            <button type="button" class="st-btn st-btn-volt st-btn-sm" data-action="mg-rank-play">このゲームに挑戦</button>
+          </div>
+        </div>
+      `;
+
+      this.modalEl.querySelector('[data-action="close"]').onclick = () => {
+        cancelled = true;
+        this.modalEl.classList.add('is-hidden');
+      };
+      this.modalEl.querySelector('[data-action="mg-rank-refresh"]').onclick = () => void fetchBoard();
+      this.modalEl.querySelector('[data-action="mg-rank-play"]').onclick = () => {
+        cancelled = true;
+        this.modalEl.classList.add('is-hidden');
+        this._startMinigame(activeId);
+      };
+      const authBtn = this.modalEl.querySelector('[data-action="mg-rank-open-auth"]');
+      if (authBtn) {
+        authBtn.onclick = () => {
+          cancelled = true;
+          this._showAuthModal('register');
+        };
+      }
+      this.modalEl.querySelectorAll('[data-mg-tab]').forEach((btn) => {
+        btn.onclick = () => {
+          if (btn.dataset.mgTab === activeId) return;
+          activeId = btn.dataset.mgTab;
+          void fetchBoard();
+        };
+      });
+    };
+
+    const fetchBoard = async () => {
+      const seq = ++requestSeq;
+      const targetId = activeId;
+      state = { ...state, loading: true, error: null };
+      renderModal();
+      const res = await this._fetchMinigameLeaderboard(targetId);
+      if (cancelled || seq !== requestSeq || this.modalEl.classList.contains('is-hidden')) return;
+      state = res.ok
+        ? { loading: false, error: null, data: res }
+        : { loading: false, error: res.error || '取得に失敗しました。', data: null };
+      renderModal();
+    };
+
+    this.modalEl.classList.remove('is-hidden');
+    void fetchBoard();
   }
 
   /* ========================================================================
@@ -3511,6 +4085,40 @@ export class MenuFlow {
         display: flex;
         align-items: center;
         gap: 6px;
+      }
+      .st-header-team {
+        justify-content: flex-start;
+        padding-right: 250px;
+      }
+      @media (min-width: 1620px) {
+        .st-header-team {
+          padding-right: 0;
+        }
+      }
+      .st-header-team .st-header-left {
+        flex-wrap: wrap;
+        row-gap: 4px;
+        min-width: 0;
+      }
+      .st-header-team .st-header-title h2 {
+        white-space: nowrap;
+      }
+      .st-team-header-tools {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-left: 6px;
+      }
+      .st-team-header-tools .st-btn-sm {
+        padding: 4px 10px;
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .st-team-header-tools .st-btn-title-ja {
+        font-family: var(--st-font-body);
+        font-weight: 700;
+        letter-spacing: 0.04em;
       }
       .st-back-btn {
         display: inline-flex;
@@ -4384,6 +4992,46 @@ export class MenuFlow {
       }
 
       /* LOGIN / ACCOUNT UI */
+      .st-foot-auth-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 170px;
+        padding: 5px 12px;
+        background: var(--st-volt);
+        border: 1px solid var(--st-volt);
+        color: #090B0E;
+        font-family: var(--st-font-display);
+        font-size: 12.5px;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        cursor: pointer;
+        clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+        transition: filter 0.12s ease, transform 0.1s ease;
+      }
+      .st-foot-auth-btn span:last-child {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .st-foot-auth-btn:hover { filter: brightness(1.08); }
+      .st-foot-auth-btn:active { transform: scale(0.97); }
+      .st-foot-auth-btn.is-logged-in {
+        background: rgba(17, 21, 28, 0.92);
+        border-color: var(--st-volt);
+        color: var(--st-ink);
+        clip-path: none;
+      }
+      .st-foot-auth-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #090B0E;
+        flex-shrink: 0;
+      }
+      .st-foot-auth-btn.is-logged-in .st-foot-auth-dot {
+        background: var(--st-volt);
+      }
       .st-auth-chip {
         width: 210px;
         display: flex;
@@ -4838,6 +5486,113 @@ export class MenuFlow {
         .st-train-list { gap: 4px; }
         .st-train-row { grid-template-columns: 32px minmax(18px, 1fr) 40px auto; gap: 4px; }
         .st-result-board { padding: 12px 14px; gap: 8px; }
+        .st-mg-stack { gap: 7px; }
+        .st-mg-play-btn { padding: 7px 12px; }
+        .st-mg-reward-chip { padding: 3px 6px; font-size: 10px; }
+      }
+
+      /* 5. MINIGAMES SCREEN */
+      #st-menu-overlay[data-screen="minigame"] {
+        background:
+          linear-gradient(
+            98deg,
+            rgba(8, 10, 14, 0.94) 0%,
+            rgba(8, 10, 14, 0.86) 46%,
+            rgba(8, 10, 14, 0.36) 76%,
+            rgba(8, 10, 14, 0.14) 100%
+          );
+      }
+      .st-mg-menu {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        align-items: center;
+        overflow-y: auto;
+        padding: 4px 0;
+      }
+      .st-mg-stack {
+        width: min(460px, 100%);
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .st-mg-entry {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .st-mg-play-btn {
+        justify-content: space-between;
+        padding: 11px 16px 11px 14px;
+        border-left-color: var(--st-gold);
+      }
+      .st-mg-play-btn .st-nav-label {
+        font-family: var(--st-font-body);
+        font-style: normal;
+        font-size: clamp(15px, 2vw, 19px);
+        font-weight: 900;
+        letter-spacing: 0.04em;
+      }
+      .st-mg-play-btn:hover {
+        border-color: var(--st-gold);
+        border-left-color: var(--st-volt);
+      }
+      .st-mg-play-btn:hover .st-nav-right {
+        color: var(--st-volt);
+      }
+      .st-mg-rewards {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+        padding-left: 10px;
+      }
+      .st-mg-reward-chip {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 8px;
+        background: rgba(17, 21, 28, 0.82);
+        border: 1px solid var(--st-line);
+        border-left: 2px solid var(--st-line-strong);
+        font-size: 11px;
+        min-width: 0;
+      }
+      .st-mg-reward-chip.is-done {
+        border-color: rgba(198, 249, 31, 0.45);
+        border-left-color: var(--st-volt);
+        background: rgba(198, 249, 31, 0.1);
+      }
+      .st-mg-reward-cond {
+        font-family: var(--st-font-display);
+        font-size: 11px;
+        font-weight: 800;
+        color: var(--st-gold);
+        flex-shrink: 0;
+      }
+      .st-mg-reward-chip.is-done .st-mg-reward-cond {
+        color: var(--st-volt);
+      }
+      .st-mg-reward-name {
+        flex: 1;
+        min-width: 0;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--st-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .st-mg-reward-exp {
+        font-family: var(--st-font-display);
+        font-size: 10px;
+        color: var(--st-muted);
+        flex-shrink: 0;
+      }
+      .st-mg-rank-row {
+        grid-template-columns: 34px 1fr 84px;
+      }
+      .st-mg-rank-tabs {
+        margin: 0;
       }
     `;
     document.head.appendChild(style);

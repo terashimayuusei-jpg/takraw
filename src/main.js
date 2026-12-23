@@ -14,6 +14,8 @@ import { SoundFX } from './audio/SoundFX.js';
 import { MATCH_STATES, MatchEngine } from './core/MatchEngine.js';
 import { SignatureVfx } from './render/SignatureVfx.js'; // ← 追加
 import { BgmManager } from './audio/BgmManager.js';
+import { MinigameProps } from './minigame/MinigameProps.js';
+import { MinigameEngine } from './minigame/MinigameEngine.js';
 // スマホ横持ち時の長押しメニュー・ピンチズームを抑止
 window.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
@@ -94,6 +96,47 @@ function mountAudioToggleButtons() {
     soundFX.toggleMute();
     syncSfxLabel();
   });
+
+  // 全画面表示 ON/OFF（Fullscreen API 対応ブラウザのみ表示）
+  const rootEl = document.documentElement;
+  const canFullscreen = Boolean(
+    (document.fullscreenEnabled ?? document.webkitFullscreenEnabled) &&
+      (rootEl.requestFullscreen || rootEl.webkitRequestFullscreen)
+  );
+
+  if (canFullscreen) {
+    const fsBtn = makeToggleBtn('st-fullscreen-toggle-btn', '全画面表示の切り替え');
+    const isFullscreen = () =>
+      Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+
+    const syncFsLabel = () => {
+      const active = isFullscreen();
+      fsBtn.textContent = active ? 'EXIT' : '全画面表示';
+      fsBtn.style.borderLeftColor = active ? '#E8B931' : '#939AA8';
+      fsBtn.style.color = active ? '#E8B931' : '#F4F3EE';
+    };
+
+    syncFsLabel();
+
+    fsBtn.addEventListener('click', () => {
+      try {
+        if (isFullscreen()) {
+          const exit = document.exitFullscreen || document.webkitExitFullscreen;
+          Promise.resolve(exit?.call(document)).catch(() => {});
+        } else {
+          const enter = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+          Promise.resolve(enter?.call(rootEl)).catch(() => {});
+        }
+      } catch {
+        // ignore fullscreen errors
+      }
+    });
+
+    document.addEventListener('fullscreenchange', syncFsLabel);
+    document.addEventListener('webkitfullscreenchange', syncFsLabel);
+
+    bar.appendChild(fsBtn);
+  }
 
   bar.appendChild(bgmBtn);
   bar.appendChild(sfxBtn);
@@ -382,7 +425,7 @@ const ATTACK_VFX = Object.freeze({
 });
 
 const localState = {
-  appMode: 'menu', // 'menu' | 'match'
+  appMode: 'menu', // 'menu' | 'match' | 'minigame'
   activeStage: null,
   endlessWins: 0,
   menuCameraAngle: 0,
@@ -590,6 +633,43 @@ const hud = new LandscapeHUD({
   },
 });
 
+// 6.5 ミニゲーム3種エンジン＆3Dギミック初期化
+const minigameProps = new MinigameProps(sceneManager.scene);
+const minigameEngine = new MinigameEngine({
+  props: minigameProps,
+  playerTeam,
+  opponentTeam,
+  ballRenderer,
+  sceneManager,
+  inputAdapter,
+  hud,
+  soundFX,
+  projectWorldToScreen,
+  onComplete: ({ minigameId, score }) => {
+    localState.appMode = 'menu';
+    if (menuFlow) {
+      menuFlow.recordAndShowMinigameResult({ minigameId, score });
+    }
+  },
+});
+
+function startMinigame({ minigameId, bestScore, lineupCharacters }) {
+  soundFX.unlock();
+  applyPlayerLineupToCourt(lineupCharacters);
+  courtBuilder.setEndlessProgress(0, false);
+  courtBuilder.setStage('minigame_gym');
+
+  localState.bounceActive = false;
+  clearMiniOverlays();
+  signatureVfx.clearAllFlightEffects();
+  ballRenderer.clearTrail();
+  ballRenderer.hideLandingRing();
+  hud.hideMatchResult();
+
+  localState.appMode = 'minigame';
+  minigameEngine.start(minigameId, { bestScore });
+}
+
 // 7. 試合進行エンジン（MatchEngine）＆ 本格対戦CPU思考AI（CpuBrain）初期化
 let cpuBrain = null;
 let menuFlow = null;
@@ -669,6 +749,10 @@ inputAdapter.onServeSwipe = (serveData) => {
  * 相手サーブ飛来中の画面タップ式レシーブ
  */
 inputAdapter.onReceiveTap = (tapData) => {
+  if (localState.appMode === 'minigame') {
+    minigameEngine.handleReceiveTap(tapData);
+    return;
+  }
   handlePlayerServeReceiveTap(tapData);
 };
 
@@ -676,6 +760,10 @@ inputAdapter.onReceiveTap = (tapData) => {
  * 2タッチ目スワイプトス入力 → dispatchAction 経由で MatchEngine へ送信
  */
 inputAdapter.onTossSwipe = (tossData) => {
+  if (localState.appMode === 'minigame') {
+    minigameEngine.handleTossSwipe(tossData);
+    return;
+  }
   if (localState.appMode !== 'match') return;
 
   const snap = matchEngine.getSnapshot();
@@ -832,6 +920,10 @@ function handlePlayerServeReceiveTap(tapData = null) {
  * 3タッチ目・第1段階：アタック用ジャンプ開始
  */
 function handlePlayerJumpButton() {
+  if (localState.appMode === 'minigame') {
+    minigameEngine.handleJump();
+    return;
+  }
   if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
   if (
@@ -855,6 +947,10 @@ function handlePlayerJumpButton() {
  * 3タッチ目・第2段階：ジャンプ滞空中のシザース / ローリング発動
  */
 function handlePlayerAttackButton(attackType) {
+  if (localState.appMode === 'minigame') {
+    minigameEngine.handleAttack(attackType);
+    return;
+  }
   if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
   if (
@@ -902,6 +998,10 @@ function handlePlayerAttackButton(attackType) {
 }
 
 function handlePlayerReceiveButton() {
+  if (localState.appMode === 'minigame') {
+    minigameEngine.handleReceiveTap();
+    return;
+  }
   if (localState.appMode !== 'match') return;
   const snap = matchEngine.getSnapshot();
   if (snap.state !== MATCH_STATES.RALLY || !snap.ball || !snap.trajectory) return;
@@ -1924,11 +2024,16 @@ async function initGameDataAndMenus() {
     stages: stagesJson.stages || [],
     getMatchSnapshot: () => matchEngine.getSnapshot(),
     onStartMatch: (payload) => startTourMatch(payload),
+    onStartMinigame: (payload) => startMinigame(payload),
+    isMinigameActive: () => localState.appMode === 'minigame',
     onLineupChanged: (lineupCharacters) => applyPlayerLineupToCourt(lineupCharacters),
     onReturnToMenu: () => {
+      if (minigameEngine.active) minigameEngine.stop();
       localState.appMode = 'menu';
       localState.endlessWins = 0;
       syncEndlessAtmosphere(false, 0);
+      const selectedStage = menuFlow?.getStageByIndex(menuFlow.selectedStageIndex);
+      if (selectedStage) courtBuilder.setStage(selectedStage.id);
       inputAdapter.setGestureMode('idle');
       hud.setMode('idle');
       hud.hideMatchResult();
@@ -1972,10 +2077,33 @@ function animate() {
       const isEndless = Boolean(localState.activeStage.isSurvival);
       bgmManager.setEndlessWins(isEndless ? localState.endlessWins : 0);
       bgmManager.play(localState.activeStage.id);
+    } else if (localState.appMode === 'minigame') {
+      bgmManager.setEndlessWins(0);
+      bgmManager.play('stage_1_local');
     } else if (localState.appMode !== 'match') {
       bgmManager.setEndlessWins(0);
       bgmManager.play('menu');
     }
+  }
+
+  if (localState.appMode === 'minigame') {
+    if (simDt > 0) {
+      minigameEngine.update(simDt);
+      const pose = minigameEngine.getCustomCameraPose();
+      if (pose) {
+        const t = 1 - Math.exp(-8 * simDt);
+        sceneManager.camera.position.lerp(pose.position, t);
+        sceneManager.camera.lookAt(pose.lookAt);
+      } else {
+        const activeAth = playerTeam.getActiveAthlete();
+        tpsCamera.update(activeAth.position, simDt, activeAth.velocity);
+      }
+      sceneManager.camera.updateMatrixWorld();
+      minigameEngine.updateWorldOverlays?.();
+      updateExclamationBubble(simDt);
+    }
+    sceneManager.render();
+    return;
   }
 
   if (localState.appMode !== 'match') {

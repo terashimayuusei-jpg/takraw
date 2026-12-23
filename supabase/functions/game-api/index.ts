@@ -146,8 +146,14 @@ function clampNonNegativeInt(value: unknown, max = 10_000_000): number {
 
 function extractSummary(saveData: Record<string, unknown> | null) {
   const records = isPlainObject(saveData?.records) ? saveData.records : null;
+  const mgBest = isPlainObject(saveData?.minigameBestScores)
+    ? saveData.minigameBestScores
+    : null;
   return {
     best_survival_streak: clampNonNegativeInt(saveData?.bestSurvivalStreak),
+    best_attack_strikeout: clampNonNegativeInt(mgBest?.attack_strikeout),
+    best_serve_receive: clampNonNegativeInt(mgBest?.serve_receive),
+    best_target_toss: clampNonNegativeInt(mgBest?.target_toss),
     wins: clampNonNegativeInt(records?.wins),
     losses: clampNonNegativeInt(records?.losses),
   };
@@ -639,8 +645,21 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // GET /leaderboard?limit=50（SURVIVAL MODE 連勝ランキング）
+    // GET /leaderboard?category=survival|attack_strikeout|serve_receive|target_toss&limit=50
     if (req.method === 'GET' && path === '/leaderboard') {
+      const LEADERBOARD_COLUMN_MAP: Record<string, string> = {
+        survival: 'best_survival_streak',
+        attack_strikeout: 'best_attack_strikeout',
+        serve_receive: 'best_serve_receive',
+        target_toss: 'best_target_toss',
+      };
+
+      const category = (url.searchParams.get('category') ?? 'survival').trim().toLowerCase();
+      const scoreColumn = LEADERBOARD_COLUMN_MAP[category];
+      if (!scoreColumn) {
+        return jsonResponse(req, 400, { error: '無効なランキングカテゴリです。' });
+      }
+
       const rawLimit = Number(url.searchParams.get('limit') ?? 50);
       const limit = Number.isFinite(rawLimit)
         ? Math.max(1, Math.min(100, Math.floor(rawLimit)))
@@ -651,9 +670,11 @@ Deno.serve(async (req: Request) => {
 
       const { data: rows, error: listErr } = await supabase
         .from('player_accounts')
-        .select('id, player_name, best_survival_streak, wins, losses, updated_at, save_data')
-        .gt('best_survival_streak', 0)
-        .order('best_survival_streak', { ascending: false })
+        .select(
+          'id, player_name, best_survival_streak, best_attack_strikeout, best_serve_receive, best_target_toss, wins, losses, updated_at, save_data'
+        )
+        .gt(scoreColumn, 0)
+        .order(scoreColumn, { ascending: false })
         .order('updated_at', { ascending: true })
         .limit(limit);
 
@@ -662,7 +683,7 @@ Deno.serve(async (req: Request) => {
       const { count: totalPlayers, error: countErr } = await supabase
         .from('player_accounts')
         .select('id', { count: 'exact', head: true })
-        .gt('best_survival_streak', 0);
+        .gt(scoreColumn, 0);
 
       if (countErr) throw new Error(countErr.message);
 
@@ -673,48 +694,57 @@ Deno.serve(async (req: Request) => {
           : 'cyber_rookie';
       };
 
-      const entries = (rows ?? []).map((row, idx) => ({
-        rank: idx + 1,
-        playerName: String(row.player_name ?? ''),
-        bestSurvivalStreak: Number(row.best_survival_streak) || 0,
-        wins: Number(row.wins) || 0,
-        losses: Number(row.losses) || 0,
-        equippedTitleId: extractTitleId(row.save_data),
-        updatedAt: row.updated_at ?? null,
-        isMe: Boolean(myAccountId && String(row.id) === myAccountId),
-      }));
+      const entries = (rows ?? []).map((row, idx) => {
+        const rec = row as Record<string, unknown>;
+        const score = Number(rec[scoreColumn]) || 0;
+        return {
+          rank: idx + 1,
+          playerName: String(rec.player_name ?? ''),
+          score,
+          bestSurvivalStreak: Number(rec.best_survival_streak) || 0,
+          wins: Number(rec.wins) || 0,
+          losses: Number(rec.losses) || 0,
+          equippedTitleId: extractTitleId(rec.save_data),
+          updatedAt: rec.updated_at ?? null,
+          isMe: Boolean(myAccountId && String(rec.id) === myAccountId),
+        };
+      });
 
       let me: Record<string, unknown> | null = null;
       if (ctx) {
-        const myStreak = Number(ctx.account.best_survival_streak) || 0;
+        const acc = ctx.account as Record<string, unknown>;
+        const myScore = Number(acc[scoreColumn]) || 0;
         let myRank: number | null = null;
 
-        if (myStreak > 0) {
-          const myUpdated = String(ctx.account.updated_at);
+        if (myScore > 0) {
+          const myUpdated = String(acc.updated_at);
           const { count: higherCount } = await supabase
             .from('player_accounts')
             .select('id', { count: 'exact', head: true })
-            .gt('best_survival_streak', myStreak);
+            .gt(scoreColumn, myScore);
           const { count: earlierSameCount } = await supabase
             .from('player_accounts')
             .select('id', { count: 'exact', head: true })
-            .eq('best_survival_streak', myStreak)
+            .eq(scoreColumn, myScore)
             .lt('updated_at', myUpdated);
           myRank = (higherCount ?? 0) + (earlierSameCount ?? 0) + 1;
         }
 
         me = {
           rank: myRank,
-          playerName: String(ctx.account.player_name ?? ''),
-          bestSurvivalStreak: myStreak,
-          wins: Number(ctx.account.wins) || 0,
-          losses: Number(ctx.account.losses) || 0,
-          equippedTitleId: extractTitleId(ctx.account.save_data),
+          playerName: String(acc.player_name ?? ''),
+          score: myScore,
+          bestScore: myScore,
+          bestSurvivalStreak: Number(acc.best_survival_streak) || 0,
+          wins: Number(acc.wins) || 0,
+          losses: Number(acc.losses) || 0,
+          equippedTitleId: extractTitleId(acc.save_data),
         };
       }
 
       return jsonResponse(req, 200, {
         ok: true,
+        category,
         entries,
         totalPlayers: totalPlayers ?? entries.length,
         me,

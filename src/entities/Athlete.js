@@ -46,6 +46,29 @@ function normalizeAppearance(raw = {}) {
   const rawBuild = raw.build != null && raw.build !== '' ? Number(raw.build) : NaN;
 
   return {
+    characterType:
+      typeof raw.characterType === 'string' && raw.characterType.trim()
+        ? raw.characterType.trim().toLowerCase()
+        : 'standard',
+    hairStyle:
+      typeof raw.hairStyle === 'string' && raw.hairStyle.trim()
+        ? raw.hairStyle.trim().toLowerCase()
+        : 'default',
+    facePreset:
+      typeof raw.facePreset === 'string' && raw.facePreset.trim()
+        ? raw.facePreset.trim().toLowerCase()
+        : null,
+    shirtless: Boolean(raw.shirtless),
+    barefoot: Boolean(raw.barefoot),
+    chestLogo:
+      typeof raw.chestLogo === 'string' && raw.chestLogo.trim() ? raw.chestLogo.trim() : null,
+    capLogo: typeof raw.capLogo === 'string' && raw.capLogo.trim() ? raw.capLogo.trim() : null,
+    backNumber:
+      raw.backNumber != null && String(raw.backNumber).trim()
+        ? String(raw.backNumber).trim()
+        : null,
+    accentColor: parseColorValue(raw.accentColor, 0x38bdf8),
+    secondaryColor: parseColorValue(raw.secondaryColor, 0xfacc15),
     jerseyColor: parseColorValue(raw.jerseyColor, 0x1d4ed8),
     jerseyTrimColor: parseColorValue(raw.jerseyTrimColor, 0xf8fafc),
     shortsColor: parseColorValue(raw.shortsColor, 0x0f172a),
@@ -56,8 +79,8 @@ function normalizeAppearance(raw = {}) {
     shoeAccentColor: parseColorValue(raw.shoeAccentColor, 0xef4444),
     sunglasses: Boolean(raw.sunglasses),
     footJet: Boolean(raw.footJet),
-    heightCm: THREE.MathUtils.clamp(Number.isFinite(rawHeight) ? rawHeight : 173, 140, 215),
-    build: THREE.MathUtils.clamp(Number.isFinite(rawBuild) ? rawBuild : 1.0, 0.75, 1.45),
+    heightCm: THREE.MathUtils.clamp(Number.isFinite(rawHeight) ? rawHeight : 173, 130, 215),
+    build: THREE.MathUtils.clamp(Number.isFinite(rawBuild) ? rawBuild : 1.0, 0.75, 1.55),
     legSupporter: normalizeLegSupporter(raw.legSupporter),
     supporterColor: parseColorValue(raw.supporterColor, 0x111827),
     backName:
@@ -129,6 +152,15 @@ export class Athlete {
     if (data.appearance || data.signatureEffect) {
       const app = data.appearance || {};
       this.setAppearance({
+        characterType: 'standard',
+        hairStyle: 'default',
+        facePreset: null,
+        shirtless: false,
+        barefoot: false,
+        chestLogo: null,
+        capLogo: null,
+        backNumber: null,
+        faceImage: null,
         ...app,
         heightCm: app.heightCm ?? 173,
         build: app.build ?? 1.0,
@@ -343,7 +375,8 @@ export class Athlete {
 
       this._updateLocomotionAnimAndYaw(dt, lookTarget, maxSpeed);
     }
-
+    this.model?.updateEffects?.(dt);
+    this._syncTransform();
     this._syncTransform();
   }
 

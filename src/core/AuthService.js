@@ -14,6 +14,15 @@ export const AUTH_CONFIG = Object.freeze({
   REMOTE_SAVE_DEBOUNCE_MS: 1500,
 });
 
+export const LEADERBOARD_CATEGORIES = Object.freeze({
+  SURVIVAL: 'survival',
+  ATTACK_STRIKEOUT: 'attack_strikeout',
+  SERVE_RECEIVE: 'serve_receive',
+  TARGET_TOSS: 'target_toss',
+});
+
+const VALID_LEADERBOARD_CATEGORIES = new Set(Object.values(LEADERBOARD_CATEGORIES));
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ID_REGEX = /^\d{4}$/;
 const RESET_CODE_REGEX = /^\d{6}$/;
@@ -599,26 +608,75 @@ export class AuthService {
     };
   }
 
-  async getSurvivalLeaderboard({ limit = 50 } = {}) {
+  _normalizeLeaderboardCategory(category) {
+    const key = String(category || LEADERBOARD_CATEGORIES.SURVIVAL).trim().toLowerCase();
+    return VALID_LEADERBOARD_CATEGORIES.has(key) ? key : LEADERBOARD_CATEGORIES.SURVIVAL;
+  }
+
+  _extractCategoryScore(saveData, category) {
+    if (!saveData || typeof saveData !== 'object') return 0;
+    if (category === LEADERBOARD_CATEGORIES.SURVIVAL) {
+      return Math.max(0, Number(saveData.bestSurvivalStreak) || 0);
+    }
+
+    // セーブデータ内のミニゲーム記録キー（実装に合わせて必要なら1行に統一）
+    const raw =
+      saveData.minigameBestScores?.[category] ??
+      saveData.minigameHighScores?.[category] ??
+      saveData.minigames?.[category] ??
+      saveData.records?.minigames?.[category];
+
+    if (typeof raw === 'number') return Math.max(0, raw);
+    if (raw && typeof raw === 'object') {
+      return Math.max(0, Number(raw.bestScore ?? raw.highScore ?? raw.best ?? raw.score) || 0);
+    }
+    return 0;
+  }
+
+  async getLeaderboard({ category = LEADERBOARD_CATEGORIES.SURVIVAL, limit = 50 } = {}) {
+    const safeCategory = this._normalizeLeaderboardCategory(category);
     const safeLimit = Math.max(1, Math.min(100, Math.floor(Number(limit) || 50)));
 
+    // 直前のプレイ結果がクラウドへ送信中・待機中なら完了を待つ
+    if (this.isRemoteMode() && this.hasPendingRemoteSave()) {
+      await this.flushPendingSave();
+    }
+
     if (this.isRemoteMode()) {
-      if (this.hasPendingRemoteSave()) {
-        await this.flushPendingSave();
-      }
       try {
-        const { ok, data } = await this._fetchJson(`/leaderboard?limit=${safeLimit}`, {
+        const query = `category=${encodeURIComponent(safeCategory)}&limit=${safeLimit}`;
+        const { ok, data } = await this._fetchJson(`/leaderboard?${query}`, {
           method: 'GET',
           auth: Boolean(this.session?.token),
         });
         if (!ok) {
           return { ok: false, error: data.error || 'ランキングの取得に失敗しました。' };
         }
+
+        const normalizeRow = (row) => {
+          if (!row) return null;
+          const score =
+            Number(
+              row.score ??
+                (safeCategory === LEADERBOARD_CATEGORIES.SURVIVAL ? row.bestSurvivalStreak : 0)
+            ) || 0;
+          return {
+            ...row,
+            score,
+            bestScore: Number(row.bestScore ?? score) || 0,
+            bestSurvivalStreak:
+              safeCategory === LEADERBOARD_CATEGORIES.SURVIVAL
+                ? score
+                : Number(row.bestSurvivalStreak) || 0,
+          };
+        };
+
         return {
           ok: true,
-          entries: Array.isArray(data.entries) ? data.entries : [],
+          category: data.category || safeCategory,
+          entries: Array.isArray(data.entries) ? data.entries.map(normalizeRow) : [],
           totalPlayers: Number(data.totalPlayers) || 0,
-          me: data.me || null,
+          me: normalizeRow(data.me),
           updatedAt: data.updatedAt || null,
           isLocal: false,
         };
@@ -627,29 +685,33 @@ export class AuthService {
       }
     }
 
+    // ローカルモード時の集計フォールバック
     const accounts = this._loadAccounts();
     const myKey = this.session?.nameKey || null;
     const sorted = Object.entries(accounts)
-      .map(([nameKey, acc]) => ({
-        nameKey,
-        playerName: acc.playerName,
-        bestSurvivalStreak: Number(acc.saveData?.bestSurvivalStreak) || 0,
-        wins: Number(acc.saveData?.records?.wins) || 0,
-        losses: Number(acc.saveData?.records?.losses) || 0,
-        equippedTitleId: acc.saveData?.equippedTitleId || 'cyber_rookie',
-        updatedAt: acc.updatedAt || acc.createdAt || '',
-      }))
-      .filter((item) => item.bestSurvivalStreak > 0)
+      .map(([nameKey, acc]) => {
+        const score = this._extractCategoryScore(acc.saveData, safeCategory);
+        return {
+          nameKey,
+          playerName: acc.playerName,
+          score,
+          bestSurvivalStreak: Number(acc.saveData?.bestSurvivalStreak) || 0,
+          wins: Number(acc.saveData?.records?.wins) || 0,
+          losses: Number(acc.saveData?.records?.losses) || 0,
+          equippedTitleId: acc.saveData?.equippedTitleId || 'cyber_rookie',
+          updatedAt: acc.updatedAt || acc.createdAt || '',
+        };
+      })
+      .filter((item) => item.score > 0)
       .sort((a, b) => {
-        if (b.bestSurvivalStreak !== a.bestSurvivalStreak) {
-          return b.bestSurvivalStreak - a.bestSurvivalStreak;
-        }
+        if (b.score !== a.score) return b.score - a.score;
         return String(a.updatedAt).localeCompare(String(b.updatedAt));
       });
 
     const entries = sorted.slice(0, safeLimit).map((item, idx) => ({
       rank: idx + 1,
       playerName: item.playerName,
+      score: item.score,
       bestSurvivalStreak: item.bestSurvivalStreak,
       wins: item.wins,
       losses: item.losses,
@@ -661,10 +723,13 @@ export class AuthService {
     let me = null;
     if (myKey && accounts[myKey]) {
       const acc = accounts[myKey];
+      const myScore = this._extractCategoryScore(acc.saveData, safeCategory);
       const rankIdx = sorted.findIndex((item) => item.nameKey === myKey);
       me = {
         rank: rankIdx >= 0 ? rankIdx + 1 : null,
         playerName: acc.playerName,
+        score: myScore,
+        bestScore: myScore,
         bestSurvivalStreak: Number(acc.saveData?.bestSurvivalStreak) || 0,
         wins: Number(acc.saveData?.records?.wins) || 0,
         losses: Number(acc.saveData?.records?.losses) || 0,
@@ -674,12 +739,31 @@ export class AuthService {
 
     return {
       ok: true,
+      category: safeCategory,
       entries,
       totalPlayers: sorted.length,
       me,
       updatedAt: new Date().toISOString(),
       isLocal: true,
     };
+  }
+
+  async getSurvivalLeaderboard({ limit = 50 } = {}) {
+    return this.getLeaderboard({ category: LEADERBOARD_CATEGORIES.SURVIVAL, limit });
+  }
+
+  async getMinigameLeaderboard(arg1, options = {}) {
+    const isObj = arg1 && typeof arg1 === 'object';
+    const minigameId = isObj ? arg1.minigameId : arg1;
+    const limit = isObj ? (arg1.limit ?? 50) : (options.limit ?? 50);
+
+    if (
+      !VALID_LEADERBOARD_CATEGORIES.has(minigameId) ||
+      minigameId === LEADERBOARD_CATEGORIES.SURVIVAL
+    ) {
+      return { ok: false, error: '無効なミニゲームIDです。' };
+    }
+    return this.getLeaderboard({ category: minigameId, limit });
   }
 
   logout() {

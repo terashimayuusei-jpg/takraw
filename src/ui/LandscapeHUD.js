@@ -391,6 +391,12 @@ export class LandscapeHUD {
         display: flex;
       }
 
+      /* アタックストラックアウト用：右下のゲージ関連をすべて非表示 */
+      .hud-cluster.is-gauges-hidden .hud-height-meter,
+      .hud-cluster.is-gauges-hidden .hud-air-status {
+        display: none;
+      }
+
       /* ボール高さインジケーター（2.5m ROLLING解禁ライン） */
       .hud-height-meter {
         width: clamp(42px, 7.6vmin, 62px);
@@ -1456,6 +1462,18 @@ export class LandscapeHUD {
 
   hideMatchResult() {
     this.resultOverlay.classList.remove('is-visible');
+  }
+
+  setScoreboardVisible(visible) {
+    if (this.scoreboard) {
+      this.scoreboard.style.display = visible ? 'flex' : 'none';
+    }
+  }
+
+  setAttackGaugesVisible(visible) {
+    if (this.attackCluster) {
+      this.attackCluster.classList.toggle('is-gauges-hidden', !visible);
+    }
   }
 
   dispose() {

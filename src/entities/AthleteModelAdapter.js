@@ -63,6 +63,243 @@ function getBackNameTexture(text, jerseyColorHex, overrideColor = null) {
   return texture;
 }
 
+const _proceduralTexCache = new Map();
+
+function getProceduralFaceTexture(preset, skinColorHex, hairColorHex, accentColorHex) {
+  const key = `face|${preset}|${skinColorHex}|${hairColorHex}|${accentColorHex}`;
+  if (_proceduralTexCache.has(key)) return _proceduralTexCache.get(key);
+
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, size, size);
+
+  const hairCss = `#${new THREE.Color(hairColorHex).getHexString()}`;
+  const accentCss = `#${new THREE.Color(accentColorHex).getHexString()}`;
+  const isCute = preset === 'girl' || preset === 'idol' || preset === 'child' || preset === 'angel';
+  const isDevil = preset === 'devil';
+  const isSumo = preset === 'sumo';
+  const isProf = preset === 'professor';
+
+  // チーク
+  if (isCute) {
+    ctx.fillStyle = preset === 'idol' ? 'rgba(244, 114, 182, 0.34)' : 'rgba(251, 146, 156, 0.28)';
+    for (const sx of [0.24, 0.76]) {
+      ctx.beginPath();
+      ctx.ellipse(size * sx, size * 0.62, 22, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 眉毛
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = isProf ? '#e2e8f0' : isDevil ? '#18181b' : hairCss;
+  ctx.lineWidth = isSumo ? 13 : isProf ? 11 : isCute ? 6 : 9;
+  for (const dir of [-1, 1]) {
+    const cx = size * (0.5 + dir * 0.21);
+    ctx.beginPath();
+    if (isDevil || isSumo || preset === 'warrior') {
+      ctx.moveTo(cx - dir * 24, size * 0.36);
+      ctx.lineTo(cx + dir * 22, size * 0.31);
+    } else if (isCute) {
+      ctx.moveTo(cx - dir * 20, size * 0.34);
+      ctx.quadraticCurveTo(cx, size * 0.3, cx + dir * 22, size * 0.34);
+    } else {
+      ctx.moveTo(cx - dir * 22, size * 0.35);
+      ctx.lineTo(cx + dir * 22, size * 0.33);
+    }
+    ctx.stroke();
+  }
+
+  // 目
+  for (const dir of [-1, 1]) {
+    const ex = size * (0.5 + dir * 0.2);
+    const ey = size * (preset === 'child' ? 0.5 : 0.48);
+
+    if (isCute) {
+      // 白目＋大きな黒目＋ハイライト
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 21, preset === 'child' ? 23 : 19, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = preset === 'angel' ? '#38bdf8' : preset === 'idol' ? '#7c3aed' : '#1e1b18';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey + 1, 14, preset === 'child' ? 17 : 15, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#09090b';
+      ctx.beginPath();
+      ctx.arc(ex, ey + 2, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex - 5, ey - 5, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(ex + 5, ey + 5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // まつげライン
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.arc(ex, ey + 2, 21, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+    } else if (isDevil) {
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 20, 12, dir * -0.18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(ex, ey, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      // 凛々しい目（大谷・相撲・博士・ケンタウロス）
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 19, isSumo ? 10 : 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#18181b';
+      ctx.beginPath();
+      ctx.arc(ex, ey, isSumo ? 7.5 : 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex - 3, ey - 3, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#18181b';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(ex - 20, ey - 6);
+      ctx.lineTo(ex + 20, ey - 6);
+      ctx.stroke();
+    }
+  }
+
+  // 口
+  ctx.lineCap = 'round';
+  if (isCute) {
+    ctx.strokeStyle = preset === 'idol' ? '#e11d48' : '#b45349';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(size * 0.5, size * 0.72, 14, Math.PI * 0.16, Math.PI * 0.84);
+    ctx.stroke();
+  } else if (isDevil) {
+    ctx.strokeStyle = '#27272a';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.36, size * 0.76);
+    ctx.quadraticCurveTo(size * 0.5, size * 0.84, size * 0.66, size * 0.72);
+    ctx.stroke();
+  } else if (preset === 'ohtani') {
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#7c2d12';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(size * 0.5, size * 0.72, 18, Math.PI * 0.1, Math.PI * 0.9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (!isProf) {
+    ctx.strokeStyle = '#5c3422';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(size * 0.39, size * 0.76);
+    ctx.lineTo(size * 0.61, size * 0.76);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _proceduralTexCache.set(key, tex);
+  return tex;
+}
+
+function getBaseballChestTexture(logoText = 'Dodgers', numberText = '17', blueHex = '#005a9c', redHex = '#ef3e42') {
+  const key = `bb_chest|${logoText}|${numberText}|${blueHex}|${redHex}`;
+  if (_proceduralTexCache.has(key)) return _proceduralTexCache.get(key);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 512, 256);
+
+  // 前開きボタンライン
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(256, 0);
+  ctx.lineTo(256, 256);
+  ctx.stroke();
+
+  // 筆記体風チームロゴ
+  ctx.save();
+  ctx.translate(256, 108);
+  ctx.rotate(-0.14);
+  ctx.font = 'italic 900 94px "Georgia", "Times New Roman", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = blueHex;
+  ctx.fillText(logoText, 0, 0);
+  // 下線スウォッシュ
+  ctx.strokeStyle = blueHex;
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-130, 38);
+  ctx.quadraticCurveTo(0, 22, 136, 40);
+  ctx.stroke();
+  ctx.restore();
+
+  // 左下（着用者から見て右下）に赤い胸番号「17」
+  if (numberText) {
+    ctx.font = '900 64px "Arial Black", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = redHex;
+    ctx.fillText(numberText, 162, 198);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _proceduralTexCache.set(key, tex);
+  return tex;
+}
+
+function getCapLogoTexture(text = 'LA') {
+  const key = `cap_logo|${text}`;
+  if (_proceduralTexCache.has(key)) return _proceduralTexCache.get(key);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 256, 256);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '900 132px "Georgia", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, 128, 136);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _proceduralTexCache.set(key, tex);
+  return tex;
+}
 /**
  * 顔画像を読み込み、正方形クロップ＋自然な輪郭フェザーを適用した
  * CanvasTexture と、鼻の色合わせ用サンプルカラーをキャッシュして返す
@@ -198,11 +435,13 @@ export class AthleteModelAdapter {
       ...options,
     };
 
-    const heightCm = THREE.MathUtils.clamp(Number(this.options.heightCm) || 173, 140, 215);
+    const heightCm = THREE.MathUtils.clamp(Number(this.options.heightCm) || 173, 130, 215);
     this._heightScale = heightCm / 173;
-    this._buildScale = THREE.MathUtils.clamp(Number(this.options.build) || 1.0, 0.75, 1.45);
+    this._buildScale = THREE.MathUtils.clamp(Number(this.options.build) || 1.0, 0.75, 1.55);
     this._hipHalfW = 0.102 * (1 + (this._buildScale - 1) * 0.65);
 
+    this._extraParts = {};
+    this._extraTime = 0;
     this._disposed = false;
 
     this.root = new THREE.Group();
@@ -219,6 +458,7 @@ export class AthleteModelAdapter {
     this._blendInitialized = false;
 
     this.bones = {};
+
     this._proxyRoot = new THREE.Group();
     this._proxyRoot.name = 'ProceduralAthleteProxy';
     this._proxyRoot.scale.setScalar(this._heightScale);
@@ -237,7 +477,11 @@ export class AthleteModelAdapter {
   }
 
   updateEffects(dt) {
+    if (dt > 0) {
+      this._updateAmbientExtras(dt);
+    }
     if (!this._jetRigs || this._jetRigs.length === 0 || dt <= 0) return;
+    // （以下、既存のジェット更新処理そのまま）
 
     this._jetTime += dt;
     const isBoost =
@@ -353,6 +597,7 @@ export class AthleteModelAdapter {
     if (!this._blendInitialized) {
       this._applyPoseImmediate(targetPose);
       this._blendInitialized = true;
+      this._updateCharacterExtras(state, normalizedProgress, dt);
       return;
     }
 
@@ -366,6 +611,7 @@ export class AthleteModelAdapter {
       state === ANIM_STATES.BLOCK;
 
     this._lerpPose(targetPose, alpha, directHipsSpin);
+    this._updateCharacterExtras(state, normalizedProgress, dt);
   }
 
   _updateGLBAnimation(state, progress) {
@@ -387,6 +633,10 @@ export class AthleteModelAdapter {
 
   _buildProxyRig() {
     const o = this.options;
+    if (o.characterType === 'robot_heavy' || o.characterType === 'robot_cyber') {
+      this._buildRobotProxyRig();
+      return;
+    }
     const b = this._buildScale;
     const torsoBuild = b;
     const limbBuild = 1 + (b - 1) * 0.8;
@@ -456,6 +706,25 @@ export class AthleteModelAdapter {
         metalness: 0.02,
       }),
     };
+
+    const isSumo = o.characterType === 'sumo' || o.shirtless;
+    const isCentaur = o.characterType === 'centaur';
+    const isBaseball = o.characterType === 'ohtani';
+
+    if (isSumo) {
+      mats.jersey = mats.skin;
+      mats.trim = mats.skin;
+    }
+    if (o.barefoot || isSumo) {
+      mats.sock = mats.skin;
+      mats.shoe = mats.skin;
+      mats.shoeAccent = mats.skin;
+      mats.sole = mats.skin;
+    }
+    if (isBaseball) {
+      // 野球の長い白パンツ＋青ストッキング風
+      mats.skinLeg = mats.shorts;
+    }
 
     const makeMesh = (geo, mat, pos = [0, 0, 0], scale = [1, 1, 1]) => {
       const m = new THREE.Mesh(geo, mat);
@@ -882,6 +1151,38 @@ export class AthleteModelAdapter {
       kneeR: legR.knee,
       ankleR: legR.ankle,
     };
+    // 背面ゼッケン番号（大谷翔平の「17」など）
+    if (o.backNumber) {
+      const numTex = getBackNameTexture(
+        o.backNumber,
+        o.jerseyColor,
+        o.backNameColor ?? o.jerseyTrimColor
+      );
+      const numMat = new THREE.MeshStandardMaterial({
+        map: numTex,
+        transparent: true,
+        alphaTest: 0.02,
+        depthWrite: false,
+        roughness: 0.65,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+      });
+      const numPlate = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.186, 0.168, 0.125, 24, 1, true, Math.PI - 0.42, 0.84),
+        numMat
+      );
+      numPlate.position.set(0, 0.145, 0);
+      numPlate.scale.set(1.11 * torsoBuild, 1.0, 0.7 * torsoBuild);
+      numPlate.renderOrder = 1;
+      chest.add(numPlate);
+    }
+
+    // キャラタイプ別の専用造形・装備・ケンタウロス馬体を追加
+    this._attachCharacterFeatures(mats, makeMesh, {
+      torsoBuild,
+      limbBuild,
+      shoulderOffsetX,
+    });
   }
 
   /**
@@ -952,15 +1253,14 @@ export class AthleteModelAdapter {
       head.add(this._buildSunglasses());
     }
 
-    // 5. シンプルな1枚ベベル押し出しヘア（継ぎ目・ギザギザゼロ）
-    const hairGeo = this._createSimpleHairGeometry(headSpec, Boolean(o.faceImage));
-    const hairMain = makeMesh(hairGeo, mats.hair);
-    hairMain.name = 'HairMain';
-    head.add(hairMain);
+    // 5. キャラ別ヘアスタイル（ロング・ポニーテール・大銀杏・博士白髪・子供ボブ・ワイルド長髪）
+    this._buildCharacterHair(head, headSpec, mats, o, makeMesh);
 
-    // 6. 完全フラットな顔画像パッチ
+    // 6. 顔パッチ（実画像優先、無ければ facePreset からプロシージャル顔を生成）
     if (o.faceImage) {
       head.add(this._buildFacePatch(o, { nose, noseMat }, faceFrontZ));
+    } else if (o.facePreset) {
+      head.add(this._buildProceduralFacePatch(o, faceFrontZ));
     }
   }
 
@@ -2379,5 +2679,1202 @@ export class AthleteModelAdapter {
     lerpVec3(b.hipR.rotation, pose.hipR);
     lerpVec3(b.kneeR.rotation, pose.kneeR);
     lerpVec3(b.ankleR.rotation, pose.ankleR);
+  }
+  /* ==========================================================================
+   * 13体専用3D造形＆既存アニメーション連動システム
+   * ========================================================================== */
+
+  _buildProceduralFacePatch(o, faceFrontZ = 0.084) {
+    const tex = getProceduralFaceTexture(
+      o.facePreset,
+      o.skinColor,
+      o.hairColor,
+      o.accentColor
+    );
+    const geo = new THREE.PlaneGeometry(0.122, 0.132);
+    const mat = new THREE.MeshStandardMaterial({
+      map: tex,
+      transparent: true,
+      alphaTest: 0.02,
+      depthWrite: false,
+      roughness: 0.72,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'ProceduralFacePatch';
+    mesh.position.set(0, 0.098, faceFrontZ + 0.0016);
+    mesh.renderOrder = 1;
+    return mesh;
+  }
+
+  _buildCharacterHair(head, headSpec, mats, o, makeMesh) {
+    const style = o.hairStyle || 'default';
+    if (style === 'none') return;
+
+    if (style === 'default' || style === 'short') {
+      const hairGeo = this._createSimpleHairGeometry(headSpec, Boolean(o.faceImage));
+      head.add(makeMesh(hairGeo, mats.hair));
+      return;
+    }
+
+    // ベース頭頂ヘア（ポニーテール・ロング・ボブ・ワイルド共通の美しいベース）
+    if (style === 'ponytail' || style === 'long' || style === 'bob' || style === 'wild') {
+      const baseGeo = this._createSimpleHairGeometry(headSpec, true);
+      head.add(makeMesh(baseGeo, mats.hair));
+
+      // 前髪（サイドバング＋前髪カーブ）
+      const bangs = makeMesh(
+        new THREE.BoxGeometry(0.146, 0.044, 0.03),
+        mats.hair,
+        [0, 0.184, 0.078]
+      );
+      bangs.rotation.x = 0.14;
+      head.add(bangs);
+
+      for (const side of [1, -1]) {
+        const sideLock = makeMesh(
+          new THREE.CylinderGeometry(0.014, 0.009, style === 'bob' ? 0.12 : 0.16, 8),
+          mats.hair,
+          [side * 0.081, style === 'bob' ? 0.115 : 0.095, 0.052]
+        );
+        head.add(sideLock);
+      }
+    }
+
+    if (style === 'ponytail') {
+      // シュシュ（ヘアゴム）
+      const tieMat = new THREE.MeshStandardMaterial({
+        color: o.accentColor ?? o.jerseyColor,
+        roughness: 0.45,
+      });
+      const tie = makeMesh(
+        new THREE.TorusGeometry(0.028, 0.011, 10, 16),
+        tieMat,
+        [0, 0.175, -0.098]
+      );
+      tie.rotation.x = 0.55;
+      head.add(tie);
+
+      // 揺れるポニーテール束（ピボット制御）
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, 0.175, -0.102);
+      head.add(tailPivot);
+
+      const upper = makeMesh(
+        new THREE.ConeGeometry(0.044, 0.15, 12),
+        mats.hair,
+        [0, -0.055, -0.048]
+      );
+      upper.rotation.x = -0.68;
+      tailPivot.add(upper);
+
+      const lower = makeMesh(
+        new THREE.ConeGeometry(0.042, 0.24, 12),
+        mats.hair,
+        [0, -0.19, -0.082]
+      );
+      lower.rotation.x = Math.PI - 0.12;
+      tailPivot.add(lower);
+
+      this._extraParts.hairPivot = tailPivot;
+      return;
+    }
+
+    if (style === 'long') {
+      // 背中へさらさら流れるロングヘア（ピボット制御）
+      const longPivot = new THREE.Group();
+      longPivot.position.set(0, 0.13, -0.072);
+      head.add(longPivot);
+
+      const mainSheet = makeMesh(
+        new THREE.CylinderGeometry(0.086, 0.098, 0.34, 14),
+        mats.hair,
+        [0, -0.155, -0.02],
+        [1.06, 1.0, 0.42]
+      );
+      longPivot.add(mainSheet);
+
+      const tipSheet = makeMesh(
+        new THREE.CylinderGeometry(0.096, 0.055, 0.14, 14),
+        mats.hair,
+        [0, -0.37, -0.025],
+        [1.02, 1.0, 0.36]
+      );
+      longPivot.add(tipSheet);
+
+      this._extraParts.hairPivot = longPivot;
+      return;
+    }
+
+    if (style === 'bob') {
+      // 小学生のおかっぱボブ（後ろ丸み）
+      const backBob = makeMesh(
+        new THREE.CylinderGeometry(0.088, 0.096, 0.14, 14),
+        mats.hair,
+        [0, 0.085, -0.032],
+        [1.06, 1.0, 0.72]
+      );
+      head.add(backBob);
+      return;
+    }
+
+    if (style === 'wild') {
+      // ケンタウロス・悪魔用のワイルドな逆立ち＆後ろ流し長髪
+      const wildPivot = new THREE.Group();
+      wildPivot.position.set(0, 0.13, -0.075);
+      head.add(wildPivot);
+      for (let i = -2; i <= 2; i++) {
+        const spike = makeMesh(
+          new THREE.ConeGeometry(0.032, 0.24, 8),
+          mats.hair,
+          [i * 0.034, -0.08 - Math.abs(i) * 0.015, -0.035]
+        );
+        spike.rotation.x = Math.PI - 0.35;
+        spike.rotation.z = -i * 0.16;
+        wildPivot.add(spike);
+      }
+      this._extraParts.hairPivot = wildPivot;
+      return;
+    }
+
+    if (style === 'sumo') {
+      // 相撲取り：艶やかな大銀杏（おおいちょう）ちょんまげ
+      const sumoHairMat = new THREE.MeshStandardMaterial({
+        color: 0x0b0b0d,
+        roughness: 0.28,
+        metalness: 0.12,
+      });
+      const baseGeo = this._createSimpleHairGeometry(headSpec, true);
+      head.add(makeMesh(baseGeo, sumoHairMat));
+
+      // 両サイドの鬢（びん）
+      for (const side of [1, -1]) {
+        head.add(
+          makeMesh(
+            new THREE.SphereGeometry(0.044, 12, 10),
+            sumoHairMat,
+            [side * 0.078, 0.135, -0.015],
+            [0.55, 1.15, 1.25]
+          )
+        );
+      }
+      // 元結（白紐）＋頭頂へ折り返す大銀杏
+      const tieMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.6 });
+      const tie = makeMesh(new THREE.CylinderGeometry(0.019, 0.019, 0.022, 12), tieMat, [0, 0.222, -0.02]);
+      head.add(tie);
+      const topknot = makeMesh(
+        new THREE.ConeGeometry(0.046, 0.11, 12),
+        sumoHairMat,
+        [0, 0.242, 0.032],
+        [1.15, 0.65, 1.15]
+      );
+      topknot.rotation.x = -Math.PI * 0.46;
+      head.add(topknot);
+      return;
+    }
+
+    if (style === 'professor') {
+      // 博士：頭頂は薄め、両サイド＆後ろがボサボサに広がる白髪＋立派な白ヒゲ
+      const whiteHairMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 });
+      for (const side of [1, -1]) {
+        for (let k = 0; k < 3; k++) {
+          head.add(
+            makeMesh(
+              new THREE.SphereGeometry(0.042 - k * 0.004, 10, 10),
+              whiteHairMat,
+              [side * (0.095 + k * 0.008), 0.155 - k * 0.034, -0.01 - k * 0.018],
+              [1.05, 0.85, 0.9]
+            )
+          );
+        }
+      }
+      for (let i = -2; i <= 2; i++) {
+        head.add(
+          makeMesh(
+            new THREE.SphereGeometry(0.044, 10, 10),
+            whiteHairMat,
+            [i * 0.038, 0.135 - Math.abs(i) * 0.01, -0.09],
+            [1.0, 0.9, 0.85]
+          )
+        );
+      }
+      // 白い口ひげ
+      for (const side of [1, -1]) {
+        const stache = makeMesh(
+          new THREE.ConeGeometry(0.019, 0.068, 10),
+          whiteHairMat,
+          [side * 0.028, 0.062, 0.092]
+        );
+        stache.rotation.z = side * (Math.PI * 0.54);
+        stache.rotation.y = -side * 0.18;
+        head.add(stache);
+      }
+    }
+  }
+
+  _attachCharacterFeatures(mats, makeMesh, { torsoBuild, limbBuild }) {
+    const o = this.options;
+    const { hips, spine, chest, head, hipL, kneeL, ankleL, hipR, kneeR, ankleR } = this.bones;
+
+    switch (o.characterType) {
+      case 'schoolgirl': {
+        // 小学生らしく少し頭を大きく（6頭身バランス）
+        head.scale.setScalar(1.18);
+
+        // 黄色い通学帽（丸キャップ＋つば＋ボタン）
+        const hatMat = new THREE.MeshStandardMaterial({
+          color: o.secondaryColor ?? 0xfacc15,
+          roughness: 0.62,
+        });
+        const hatDome = makeMesh(
+          new THREE.SphereGeometry(0.104, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+          hatMat,
+          [0, 0.158, 0.004],
+          [1.02, 0.92, 1.06]
+        );
+        head.add(hatDome);
+        const hatBrim = makeMesh(
+          new THREE.CylinderGeometry(0.092, 0.096, 0.012, 16, 1, false, -Math.PI * 0.45, Math.PI * 0.9),
+          hatMat,
+          [0, 0.156, 0.048],
+          [1.0, 1.0, 1.25]
+        );
+        hatBrim.rotation.x = 0.12;
+        head.add(hatBrim);
+        head.add(makeMesh(new THREE.SphereGeometry(0.012, 8, 8), hatMat, [0, 0.252, 0.004]));
+
+        // 赤いランドセル（背中に装着＋肩ベルト）
+        const randoMat = new THREE.MeshStandardMaterial({
+          color: o.accentColor ?? 0xdc2626,
+          roughness: 0.36,
+          metalness: 0.08,
+        });
+        const metalMat = new THREE.MeshStandardMaterial({
+          color: 0xe2e8f0,
+          roughness: 0.25,
+          metalness: 0.85,
+        });
+        const rando = new THREE.Group();
+        rando.name = 'Randoseru';
+        rando.position.set(0, 0.11, -0.175 * torsoBuild);
+        rando.add(makeMesh(new THREE.BoxGeometry(0.24, 0.3, 0.145), randoMat, [0, 0, 0]));
+        // かぶせ蓋（上部丸み＋正面パネル）
+        rando.add(makeMesh(new THREE.BoxGeometry(0.246, 0.29, 0.025), randoMat, [0, -0.008, -0.072]));
+        rando.add(
+          makeMesh(
+            new THREE.CylinderGeometry(0.074, 0.074, 0.244, 12),
+            randoMat,
+            [0, 0.142, 0],
+            [1, 1, 1]
+          )
+        );
+        rando.children[rando.children.length - 1].rotation.z = Math.PI * 0.5;
+        // 留め具金具
+        rando.add(makeMesh(new THREE.BoxGeometry(0.036, 0.032, 0.018), metalMat, [0, -0.11, -0.084]));
+        // 肩ベルト（胸の左右を通る）
+        for (const side of [1, -1]) {
+          const strap = makeMesh(
+            new THREE.BoxGeometry(0.034, 0.24, 0.19),
+            randoMat,
+            [side * 0.115 * torsoBuild, 0.04, 0.125]
+          );
+          rando.add(strap);
+        }
+        chest.add(rando);
+
+        // 紺のプリーツスカート（短パンの上に重ねる）
+        const skirt = makeMesh(
+          new THREE.CylinderGeometry(0.148, 0.215, 0.2, 16, 1, true),
+          mats.shorts,
+          [0, -0.04, 0],
+          [1.06 * torsoBuild, 1.0, 0.86 * torsoBuild]
+        );
+        skirt.material = mats.shorts.clone();
+        skirt.material.side = THREE.DoubleSide;
+        hips.add(skirt);
+        break;
+      }
+
+      case 'kpop_idol': {
+        // プリーツミニスカート（キラキラ縁取り付き）
+        const skirtMat = mats.shorts.clone();
+        skirtMat.side = THREE.DoubleSide;
+        hips.add(
+          makeMesh(
+            new THREE.CylinderGeometry(0.145, 0.225, 0.21, 18, 1, true),
+            skirtMat,
+            [0, -0.045, 0],
+            [1.06 * torsoBuild, 1.0, 0.84 * torsoBuild]
+          )
+        );
+        hips.add(
+          makeMesh(
+            new THREE.TorusGeometry(0.215, 0.008, 8, 24),
+            mats.trim,
+            [0, -0.142, 0],
+            [1.04 * torsoBuild, 0.84 * torsoBuild, 1.0]
+          )
+        );
+        hips.children[hips.children.length - 1].rotation.x = Math.PI * 0.5;
+
+        // ステージ用インカムマイク（ヘッドセット）
+        const micMat = new THREE.MeshStandardMaterial({ color: 0x18181b, metalness: 0.7, roughness: 0.3 });
+        const earPiece = makeMesh(new THREE.SphereGeometry(0.018, 8, 8), micMat, [-0.086, 0.095, -0.005]);
+        head.add(earPiece);
+        const micArm = makeMesh(new THREE.CylinderGeometry(0.004, 0.004, 0.09, 6), micMat, [-0.068, 0.072, 0.045]);
+        micArm.rotation.x = 1.25;
+        micArm.rotation.z = -0.35;
+        head.add(micArm);
+        head.add(makeMesh(new THREE.SphereGeometry(0.009, 8, 8), micMat, [-0.04, 0.056, 0.088]));
+
+        // 肩のアイドル風キラキラリボン/バッジ
+        const gemMat = new THREE.MeshStandardMaterial({
+          color: o.secondaryColor ?? 0xfacc15,
+          emissive: o.accentColor ?? 0xc084fc,
+          emissiveIntensity: 0.5,
+          metalness: 0.85,
+          roughness: 0.15,
+        });
+        chest.add(makeMesh(new THREE.OctahedronGeometry(0.028), gemMat, [0, 0.205, 0.132 * torsoBuild]));
+        break;
+      }
+
+      case 'sumo': {
+        // 立派な力士の腹（上半身裸の丸みを強調）
+        spine.add(
+          makeMesh(
+            new THREE.SphereGeometry(0.185, 16, 14),
+            mats.skin,
+            [0, 0.08, 0.065],
+            [1.12 * torsoBuild, 0.96, 0.85 * torsoBuild]
+          )
+        );
+        // 濃紺×金糸の廻し（まわし）
+        const mawashiMat = new THREE.MeshStandardMaterial({
+          color: o.secondaryColor ?? 0x1e3a8a,
+          roughness: 0.65,
+        });
+        const sagariMat = new THREE.MeshStandardMaterial({
+          color: o.accentColor ?? 0xfacc15,
+          roughness: 0.45,
+          metalness: 0.25,
+        });
+        const belt = makeMesh(
+          new THREE.TorusGeometry(0.165, 0.052, 12, 24),
+          mawashiMat,
+          [0, 0.04, 0.015],
+          [1.12 * torsoBuild, 0.86 * torsoBuild, 1.0]
+        );
+        belt.rotation.x = Math.PI * 0.5;
+        hips.add(belt);
+        // 前下がり（化粧まわし風の房飾り 7本）
+        for (let i = -3; i <= 3; i++) {
+          const fringe = makeMesh(
+            new THREE.CylinderGeometry(0.01, 0.007, 0.21, 6),
+            i % 2 === 0 ? sagariMat : mawashiMat,
+            [i * 0.032, -0.075, 0.175 * torsoBuild]
+          );
+          fringe.rotation.x = -0.14;
+          hips.add(fringe);
+        }
+        break;
+      }
+
+      case 'professor': {
+        // 丸メガネ（銀フレーム＋薄水色レンズ）
+        const frameMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.85, roughness: 0.2 });
+        const lensMat = new THREE.MeshStandardMaterial({
+          color: 0xe0f2fe,
+          transparent: true,
+          opacity: 0.35,
+          roughness: 0.1,
+          metalness: 0.2,
+        });
+        for (const side of [1, -1]) {
+          const rim = makeMesh(new THREE.TorusGeometry(0.028, 0.004, 8, 18), frameMat, [side * 0.036, 0.106, 0.095]);
+          head.add(rim);
+          head.add(makeMesh(new THREE.CircleGeometry(0.025, 16), lensMat, [side * 0.036, 0.106, 0.095]));
+        }
+        head.add(makeMesh(new THREE.BoxGeometry(0.02, 0.004, 0.004), frameMat, [0, 0.106, 0.095]));
+
+        // 赤い蝶ネクタイ
+        const tieMat = new THREE.MeshStandardMaterial({ color: o.accentColor ?? 0xef4444, roughness: 0.5 });
+        for (const side of [1, -1]) {
+          const wing = makeMesh(new THREE.ConeGeometry(0.02, 0.042, 6), tieMat, [side * 0.022, 0.235, 0.12 * torsoBuild]);
+          wing.rotation.z = side * Math.PI * 0.5;
+          chest.add(wing);
+        }
+        chest.add(makeMesh(new THREE.SphereGeometry(0.012, 8, 8), tieMat, [0, 0.235, 0.125 * torsoBuild]));
+
+        // 白衣の裾（腰から下へオープンコート状に広がる）＋胸ポケット
+        const coatMat = new THREE.MeshStandardMaterial({
+          color: 0xf8fafc,
+          roughness: 0.72,
+          side: THREE.DoubleSide,
+        });
+        hips.add(
+          makeMesh(
+            new THREE.CylinderGeometry(0.165, 0.21, 0.36, 16, 1, true, Math.PI * 0.18, Math.PI * 1.64),
+            coatMat,
+            [0, -0.11, -0.01],
+            [1.08 * torsoBuild, 1.0, 0.82 * torsoBuild]
+          )
+        );
+        // 胸ポケットのペン
+        chest.add(makeMesh(new THREE.CylinderGeometry(0.005, 0.005, 0.055, 6), tieMat, [0.08, 0.175, 0.122 * torsoBuild]));
+        break;
+      }
+
+      case 'ohtani': {
+        // LA ドジャース ベースボールキャップ
+        const capBlueMat = new THREE.MeshStandardMaterial({
+          color: o.accentColor ?? 0x005a9c,
+          roughness: 0.58,
+        });
+        head.add(
+          makeMesh(
+            new THREE.SphereGeometry(0.098, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+            capBlueMat,
+            [0, 0.156, 0.002],
+            [1.02, 0.9, 1.06]
+          )
+        );
+        const capBrim = makeMesh(
+          new THREE.CylinderGeometry(0.09, 0.092, 0.01, 16, 1, false, -Math.PI * 0.44, Math.PI * 0.88),
+          capBlueMat,
+          [0, 0.158, 0.052],
+          [1.0, 1.0, 1.32]
+        );
+        capBrim.rotation.x = 0.06;
+        head.add(capBrim);
+        // 正面の「LA」マーク
+        const laMat = new THREE.MeshStandardMaterial({
+          map: getCapLogoTexture(o.capLogo || 'LA'),
+          transparent: true,
+          alphaTest: 0.05,
+          depthWrite: false,
+          roughness: 0.5,
+        });
+        const laBadge = new THREE.Mesh(new THREE.PlaneGeometry(0.062, 0.062), laMat);
+        laBadge.position.set(0, 0.194, 0.098);
+        laBadge.rotation.x = -0.22;
+        head.add(laBadge);
+
+        // 胸の「Dodgers」筆記体ロゴ＋赤い胸番号「17」
+        const chestTex = getBaseballChestTexture(
+          o.chestLogo || 'Dodgers',
+          o.backNumber || '17',
+          '#005a9c',
+          '#ef3e42'
+        );
+        const chestMat = new THREE.MeshStandardMaterial({
+          map: chestTex,
+          transparent: true,
+          alphaTest: 0.02,
+          depthWrite: false,
+          roughness: 0.65,
+          polygonOffset: true,
+          polygonOffsetFactor: -1,
+        });
+        const chestLogoPlate = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.188, 0.156, 0.21, 24, 1, true, -0.62, 1.24),
+          chestMat
+        );
+        chestLogoPlate.position.set(0, 0.135, 0);
+        chestLogoPlate.scale.set(1.11 * torsoBuild, 1.0, 0.7 * torsoBuild);
+        chestLogoPlate.renderOrder = 1;
+        chest.add(chestLogoPlate);
+
+        // ドジャースブルーの野球ベルト＆長ズボン（太もも下〜すね上まで白パンツカバー）
+        const belt = makeMesh(
+          new THREE.CylinderGeometry(0.152, 0.154, 0.036, 16),
+          capBlueMat,
+          [0, 0.088, 0],
+          [1.09 * torsoBuild, 1.0, 0.76 * torsoBuild]
+        );
+        hips.add(belt);
+        const whitePantMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.72 });
+        for (const [h, k] of [
+          [hipL, kneeL],
+          [hipR, kneeR],
+        ]) {
+          h.add(
+            makeMesh(
+              new THREE.CylinderGeometry(0.078, 0.062, 0.25, 14),
+              whitePantMat,
+              [0, -0.295, 0],
+              [limbBuild, 1.0, limbBuild]
+            )
+          );
+          k.add(
+            makeMesh(
+              new THREE.CylinderGeometry(0.06, 0.052, 0.22, 14),
+              whitePantMat,
+              [0, -0.105, -0.005],
+              [limbBuild, 1.0, limbBuild]
+            )
+          );
+        }
+        break;
+      }
+
+      case 'angel': {
+        // 頭上に浮遊する金の光輪（ヘイロー）
+        const haloMat = new THREE.MeshStandardMaterial({
+          color: 0xfef08a,
+          emissive: 0xfacc15,
+          emissiveIntensity: 1.1,
+          metalness: 0.7,
+          roughness: 0.15,
+        });
+        const halo = makeMesh(new THREE.TorusGeometry(0.095, 0.011, 10, 28), haloMat, [0, 0.29, -0.01]);
+        halo.rotation.x = Math.PI * 0.5;
+        head.add(halo);
+        this._extraParts.halo = halo;
+
+        // 純白の大きな天使の翼（左右独立ピボット）
+        this._buildWings(chest, 'angel', torsoBuild, makeMesh);
+        break;
+      }
+
+      case 'devil': {
+        // 頭から湾曲して伸びる悪魔の角×2
+        const hornMat = new THREE.MeshStandardMaterial({
+          color: 0x27272a,
+          emissive: 0x7f1d1d,
+          emissiveIntensity: 0.4,
+          roughness: 0.3,
+          metalness: 0.45,
+        });
+        for (const side of [1, -1]) {
+          const hornBase = makeMesh(
+            new THREE.ConeGeometry(0.024, 0.12, 10),
+            hornMat,
+            [side * 0.068, 0.225, 0.022]
+          );
+          hornBase.rotation.z = -side * 0.48;
+          hornBase.rotation.x = 0.2;
+          head.add(hornBase);
+
+          const hornTip = makeMesh(
+            new THREE.ConeGeometry(0.016, 0.11, 10),
+            hornMat,
+            [side * 0.112, 0.305, 0.01]
+          );
+          hornTip.rotation.z = -side * 0.18;
+          hornTip.rotation.x = -0.25;
+          head.add(hornTip);
+        }
+
+        // コウモリ型の悪魔の翼
+        this._buildWings(chest, 'devil', torsoBuild, makeMesh);
+
+        // 先端スペード型の悪魔の尻尾
+        const tailPivot = new THREE.Group();
+        tailPivot.position.set(0, 0.02, -0.12 * torsoBuild);
+        hips.add(tailPivot);
+        const tailMat = new THREE.MeshStandardMaterial({
+          color: 0x991b1b,
+          roughness: 0.45,
+          metalness: 0.2,
+        });
+        for (let i = 0; i < 5; i++) {
+          const seg = makeMesh(
+            new THREE.CylinderGeometry(0.012 - i * 0.001, 0.013 - i * 0.001, 0.11, 8),
+            tailMat,
+            [0, -0.02 - i * 0.025 + Math.sin(i * 0.9) * 0.04, -0.055 - i * 0.095]
+          );
+          seg.rotation.x = Math.PI * 0.5 + 0.25 - i * 0.12;
+          tailPivot.add(seg);
+        }
+        const spade = makeMesh(
+          new THREE.ConeGeometry(0.042, 0.095, 4),
+          tailMat,
+          [0, 0.02, -0.54],
+          [1.0, 1.0, 0.35]
+        );
+        spade.rotation.x = -Math.PI * 0.55;
+        tailPivot.add(spade);
+        this._extraParts.devilTail = tailPivot;
+        break;
+      }
+
+      case 'centaur': {
+        this._buildCentaurBody(mats, makeMesh, { torsoBuild, limbBuild });
+        break;
+      }
+
+      default:
+        break;
+    }
+  }
+
+  _buildWings(chest, kind, torsoBuild, makeMesh) {
+    const isAngel = kind === 'angel';
+    const wingL = new THREE.Group();
+    const wingR = new THREE.Group();
+    wingL.position.set(0.06, 0.17, -0.13 * torsoBuild);
+    wingR.position.set(-0.06, 0.17, -0.13 * torsoBuild);
+    chest.add(wingL, wingR);
+
+    if (isAngel) {
+      const featherMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: 0xfef9c3,
+        emissiveIntensity: 0.22,
+        roughness: 0.45,
+      });
+      const goldMat = new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        metalness: 0.8,
+        roughness: 0.2,
+      });
+
+      for (const [side, pivot] of [
+        [1, wingL],
+        [-1, wingR],
+      ]) {
+        // 翼の付け根〜主翼バー
+        const arm = makeMesh(
+          new THREE.BoxGeometry(0.56, 0.055, 0.036),
+          featherMat,
+          [side * 0.28, 0.14, -0.06]
+        );
+        arm.rotation.z = side * 0.34;
+        arm.rotation.y = -side * 0.26;
+        pivot.add(arm);
+        pivot.add(makeMesh(new THREE.SphereGeometry(0.04, 10, 8), goldMat, [side * 0.04, 0.05, -0.02]));
+
+        // 7枚の重なる羽根レイヤー
+        for (let i = 0; i < 7; i++) {
+          const len = 0.28 + i * 0.065;
+          const feather = makeMesh(
+            new THREE.ConeGeometry(0.052, len, 6),
+            featherMat,
+            [side * (0.12 + i * 0.075), 0.08 + i * 0.022 - len * 0.35, -0.07 - i * 0.018],
+            [1.0, 1.0, 0.24]
+          );
+          feather.rotation.z = Math.PI + side * (0.28 - i * 0.045);
+          feather.rotation.y = -side * 0.24;
+          pivot.add(feather);
+        }
+      }
+    } else {
+      // コウモリ型の悪魔の翼
+      const boneMat = new THREE.MeshStandardMaterial({
+        color: 0x18181b,
+        roughness: 0.35,
+        metalness: 0.4,
+      });
+      const membraneMat = new THREE.MeshStandardMaterial({
+        color: 0x991b1b,
+        emissive: 0x450a0a,
+        emissiveIntensity: 0.35,
+        roughness: 0.55,
+        side: THREE.DoubleSide,
+      });
+
+      for (const [side, pivot] of [
+        [1, wingL],
+        [-1, wingR],
+      ]) {
+        // 翼の上部エッジ骨
+        const upperBone = makeMesh(
+          new THREE.CylinderGeometry(0.015, 0.012, 0.58, 8),
+          boneMat,
+          [side * 0.27, 0.18, -0.08]
+        );
+        upperBone.rotation.z = side * -1.1;
+        upperBone.rotation.y = -side * 0.28;
+        pivot.add(upperBone);
+
+        // 先端の鉤爪
+        const claw = makeMesh(
+          new THREE.ConeGeometry(0.016, 0.08, 6),
+          boneMat,
+          [side * 0.54, 0.31, -0.15]
+        );
+        claw.rotation.z = -side * 0.6;
+        pivot.add(claw);
+
+        // 翼膜パネル×2（鋭角シルエット）
+        const shape = new THREE.Shape();
+        shape.moveTo(0, 0.04);
+        shape.lineTo(0.54, 0.28);
+        shape.lineTo(0.42, -0.18);
+        shape.quadraticCurveTo(0.32, -0.06, 0.22, -0.22);
+        shape.quadraticCurveTo(0.12, -0.1, 0, -0.24);
+        shape.closePath();
+
+        const memGeo = new THREE.ShapeGeometry(shape);
+        const mem = new THREE.Mesh(memGeo, membraneMat);
+        mem.scale.x = side;
+        mem.position.set(0, 0, -0.03);
+        mem.rotation.y = -side * 0.28;
+        mem.castShadow = true;
+        pivot.add(mem);
+      }
+    }
+
+    this._extraParts.wingL = wingL;
+    this._extraParts.wingR = wingR;
+    this._extraParts.wingKind = kind;
+  }
+
+  /**
+   * ケンタウロス専用：既存15ボーンへ完全接続する馬体＋後ろ脚2本＋馬脚前足＋尻尾
+   */
+  _buildCentaurBody(mats, makeMesh, { torsoBuild, limbBuild }) {
+    const o = this.options;
+    const { hips, spine, chest, head, hipL, kneeL, ankleL, hipR, kneeR, ankleR } = this.bones;
+
+    const horseMat = new THREE.MeshStandardMaterial({
+      color: o.secondaryColor ?? 0x7c3f1d,
+      roughness: 0.72,
+      metalness: 0.04,
+    });
+    const horseDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x3b1d0c,
+      roughness: 0.82,
+    });
+    const hoofMat = new THREE.MeshStandardMaterial({
+      color: 0x1c1917,
+      roughness: 0.32,
+      metalness: 0.25,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: o.accentColor ?? 0xeab308,
+      metalness: 0.82,
+      roughness: 0.22,
+    });
+
+    // 1) 人間の上半身を馬の前肩の上へ自然に配置（z = +0.16）
+    spine.position.set(0, 0.14, 0.16);
+    // 古代戦士の金の額冠
+    const crown = makeMesh(new THREE.TorusGeometry(0.088, 0.009, 8, 20), goldMat, [0, 0.166, 0.002]);
+    crown.rotation.x = Math.PI * 0.5;
+    head.add(crown);
+    // 斜め掛けの金の肩ベルト
+    const sash = makeMesh(
+      new THREE.BoxGeometry(0.055, 0.34, 0.27),
+      goldMat,
+      [0, 0.13, 0],
+      [1, 1, torsoBuild * 0.92]
+    );
+    sash.rotation.z = 0.62;
+    chest.add(sash);
+
+    // 2) 既存の前脚（hipL/R, kneeL/R, ankleL/R）のメッシュを馬の前脚＋蹄へ差し替え！
+    for (const [h, k, a] of [
+      [hipL, kneeL, ankleL],
+      [hipR, kneeR, ankleR],
+    ]) {
+      while (h.children.length > 0) {
+        const ch = h.children[0];
+        if (ch === k) break;
+        h.remove(ch);
+      }
+      for (const ch of [...h.children]) if (ch !== k) h.remove(ch);
+      for (const ch of [...k.children]) if (ch !== a) k.remove(ch);
+      for (const ch of [...a.children]) a.remove(ch);
+
+      // 前脚：太もも（馬の前腕）
+      h.add(makeMesh(new THREE.CylinderGeometry(0.082, 0.058, 0.42, 12), horseMat, [0, -0.21, 0], [limbBuild, 1, limbBuild]));
+      // 前脚：膝〜管（すね）
+      k.add(makeMesh(new THREE.SphereGeometry(0.054, 10, 10), horseMat, [0, 0, 0]));
+      k.add(makeMesh(new THREE.CylinderGeometry(0.048, 0.04, 0.39, 10), horseMat, [0, -0.195, 0]));
+      // 足首の白いソックス模様＋黒光りする蹄（ひづめ）
+      k.add(makeMesh(new THREE.CylinderGeometry(0.043, 0.046, 0.08, 10), mats.sock, [0, -0.36, 0]));
+      a.add(makeMesh(new THREE.CylinderGeometry(0.044, 0.058, 0.095, 12), hoofMat, [0, -0.045, 0.012]));
+    }
+
+    // 3) 馬の胴体（hipsの子として後方 -Z へ伸びる）
+    const centaurBody = new THREE.Group();
+    centaurBody.name = 'CentaurHorseBody';
+    hips.add(centaurBody);
+
+    // 前胸（人間腰の直下〜前脚の付け根）
+    centaurBody.add(
+      makeMesh(new THREE.SphereGeometry(0.22, 16, 14), horseMat, [0, 0.05, 0.1], [0.92, 0.96, 1.12])
+    );
+    // 馬の胴（水平円柱）
+    const barrel = makeMesh(
+      new THREE.CylinderGeometry(0.205, 0.215, 0.66, 16),
+      horseMat,
+      [0, 0.04, -0.22],
+      [0.92, 1.0, 0.96]
+    );
+    barrel.rotation.x = Math.PI * 0.5;
+    centaurBody.add(barrel);
+    // 馬の臀部（後躯）
+    centaurBody.add(
+      makeMesh(new THREE.SphereGeometry(0.22, 16, 14), horseMat, [0, 0.05, -0.54], [0.94, 0.96, 1.08])
+    );
+    // 背中の金縁鞍布（馬衣）
+    const saddleCloth = makeMesh(
+      new THREE.CylinderGeometry(0.214, 0.218, 0.34, 16, 1, false, -Math.PI * 0.42, Math.PI * 0.84),
+      mats.jersey,
+      [0, 0.055, -0.24],
+      [0.94, 1.0, 0.98]
+    );
+    saddleCloth.rotation.x = Math.PI * 0.5;
+    centaurBody.add(saddleCloth);
+    const saddleTrim = makeMesh(
+      new THREE.TorusGeometry(0.215, 0.012, 8, 20),
+      goldMat,
+      [0, 0.055, -0.24],
+      [0.94, 0.98, 1.0]
+    );
+    centaurBody.add(saddleTrim);
+
+    // 4) 馬の後ろ脚2本（左右独立3関節：床 y = 0 にピッタリ接地）
+    const buildBackLeg = (side) => {
+      const bHip = new THREE.Group();
+      bHip.position.set(side * 0.135, 0.0, -0.56);
+      centaurBody.add(bHip);
+
+      // 後腿（力強い馬の腿）
+      bHip.add(makeMesh(new THREE.CylinderGeometry(0.095, 0.06, 0.4, 12), horseMat, [0, -0.2, 0]));
+
+      const bKnee = new THREE.Group();
+      bKnee.position.set(0, -0.4, 0);
+      bHip.add(bKnee);
+      bKnee.add(makeMesh(new THREE.SphereGeometry(0.056, 10, 10), horseMat, [0, 0, 0]));
+      bKnee.add(makeMesh(new THREE.CylinderGeometry(0.05, 0.04, 0.41, 10), horseMat, [0, -0.205, 0]));
+      bKnee.add(makeMesh(new THREE.CylinderGeometry(0.043, 0.046, 0.08, 10), mats.sock, [0, -0.37, 0]));
+
+      const bAnkle = new THREE.Group();
+      bAnkle.position.set(0, -0.42, 0);
+      bKnee.add(bAnkle);
+      bAnkle.add(makeMesh(new THREE.CylinderGeometry(0.044, 0.058, 0.095, 12), hoofMat, [0, -0.045, 0.012]));
+
+      return { hip: bHip, knee: bKnee, ankle: bAnkle };
+    };
+
+    const backL = buildBackLeg(1);
+    const backR = buildBackLeg(-1);
+
+    // 5) フサフサの馬の尻尾
+    const tailPivot = new THREE.Group();
+    tailPivot.position.set(0, 0.14, -0.74);
+    centaurBody.add(tailPivot);
+    const tailUpper = makeMesh(new THREE.ConeGeometry(0.052, 0.24, 10), horseDarkMat, [0, -0.06, -0.08]);
+    tailUpper.rotation.x = -0.82;
+    tailPivot.add(tailUpper);
+    const tailLower = makeMesh(new THREE.ConeGeometry(0.062, 0.42, 10), horseDarkMat, [0, -0.32, -0.15]);
+    tailLower.rotation.x = Math.PI - 0.15;
+    tailPivot.add(tailLower);
+
+    this._extraParts.centaur = {
+      body: centaurBody,
+      backL,
+      backR,
+      tail: tailPivot,
+    };
+  }
+
+  /**
+   * ロボット2体専用リグ（既存15ボーン構造に完全一致するメカモデル）
+   */
+  _buildRobotProxyRig() {
+    const o = this.options;
+    const isHeavy = o.characterType === 'robot_heavy';
+    const b = this._buildScale;
+
+    const armorMat = new THREE.MeshStandardMaterial({
+      color: o.jerseyColor,
+      roughness: isHeavy ? 0.34 : 0.2,
+      metalness: isHeavy ? 0.78 : 0.62,
+    });
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: o.shortsColor,
+      roughness: 0.42,
+      metalness: 0.85,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: o.jerseyTrimColor,
+      roughness: 0.3,
+      metalness: 0.65,
+    });
+    const glowMat = new THREE.MeshStandardMaterial({
+      color: o.accentColor,
+      emissive: o.accentColor,
+      emissiveIntensity: 1.35,
+      roughness: 0.15,
+      metalness: 0.2,
+    });
+
+    const makeMesh = (geo, mat, pos = [0, 0, 0], scale = [1, 1, 1]) => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(pos[0], pos[1], pos[2]);
+      m.scale.set(scale[0], scale[1], scale[2]);
+      m.castShadow = true;
+      m.receiveShadow = true;
+      return m;
+    };
+
+    const hips = new THREE.Group();
+    hips.name = 'Hips';
+    hips.rotation.order = 'YXZ';
+    hips.position.set(0, this.baseHipHeight, 0);
+    this._proxyRoot.add(hips);
+    hips.add(makeMesh(new THREE.BoxGeometry(0.32 * b, 0.16, 0.21 * b), frameMat, [0, 0.02, 0]));
+    hips.add(makeMesh(new THREE.BoxGeometry(0.34 * b, 0.04, 0.23 * b), trimMat, [0, 0.08, 0]));
+
+    const spine = new THREE.Group();
+    spine.name = 'Spine';
+    spine.position.set(0, 0.09, 0);
+    hips.add(spine);
+    spine.add(makeMesh(new THREE.CylinderGeometry(0.11 * b, 0.1 * b, 0.22, 8), frameMat, [0, 0.11, 0]));
+
+    const chest = new THREE.Group();
+    chest.name = 'Chest';
+    chest.position.set(0, 0.21, 0);
+    spine.add(chest);
+    chest.add(
+      makeMesh(
+        new THREE.BoxGeometry(isHeavy ? 0.44 * b : 0.36 * b, 0.28, isHeavy ? 0.26 * b : 0.21 * b),
+        armorMat,
+        [0, 0.14, 0]
+      )
+    );
+    // 胸部エネルギーコア（脈動アニメーション対象）
+    const core = makeMesh(
+      isHeavy ? new THREE.CylinderGeometry(0.055, 0.055, 0.03, 16) : new THREE.OctahedronGeometry(0.052),
+      glowMat,
+      [0, 0.15, (isHeavy ? 0.135 : 0.11) * b]
+    );
+    if (isHeavy) core.rotation.x = Math.PI * 0.5;
+    chest.add(core);
+    this._extraParts.robotCore = core;
+
+    // 背中バックパック / ツインスタビライザー
+    if (isHeavy) {
+      chest.add(makeMesh(new THREE.BoxGeometry(0.28, 0.24, 0.14), frameMat, [0, 0.14, -0.17 * b]));
+      for (const side of [1, -1]) {
+        chest.add(makeMesh(new THREE.CylinderGeometry(0.036, 0.048, 0.09, 10), trimMat, [side * 0.08, 0.02, -0.2]));
+      }
+    } else {
+      for (const side of [1, -1]) {
+        const fin = makeMesh(new THREE.BoxGeometry(0.04, 0.28, 0.12), armorMat, [side * 0.12, 0.18, -0.15]);
+        fin.rotation.z = -side * 0.32;
+        fin.rotation.x = -0.25;
+        chest.add(fin);
+      }
+    }
+
+    const neck = new THREE.Group();
+    neck.name = 'Neck';
+    neck.position.set(0, 0.26, 0.008);
+    chest.add(neck);
+    neck.add(makeMesh(new THREE.CylinderGeometry(0.045, 0.055, 0.09, 8), frameMat, [0, 0.04, 0]));
+
+    const head = new THREE.Group();
+    head.name = 'Head';
+    head.position.set(0, 0.085, 0.005);
+    neck.add(head);
+
+    if (isHeavy) {
+      head.add(makeMesh(new THREE.BoxGeometry(0.185, 0.195, 0.185), armorMat, [0, 0.1, 0]));
+      // 横一文字発光バイザー
+      head.add(makeMesh(new THREE.BoxGeometry(0.155, 0.046, 0.026), glowMat, [0, 0.115, 0.088]));
+      // 側面ポッド＆アンテナ
+      for (const side of [1, -1]) {
+        head.add(makeMesh(new THREE.CylinderGeometry(0.032, 0.032, 0.03, 10), trimMat, [side * 0.1, 0.1, 0]));
+        head.children[head.children.length - 1].rotation.z = Math.PI * 0.5;
+      }
+      head.add(makeMesh(new THREE.CylinderGeometry(0.006, 0.009, 0.11, 6), trimMat, [0.06, 0.24, -0.02]));
+    } else {
+      head.add(makeMesh(new THREE.OctahedronGeometry(0.112, 1), armorMat, [0, 0.105, 0], [0.88, 1.08, 0.96]));
+      // V字サイバーバイザー
+      head.add(makeMesh(new THREE.BoxGeometry(0.142, 0.038, 0.026), glowMat, [0, 0.11, 0.086]));
+      for (const side of [1, -1]) {
+        const earFin = makeMesh(new THREE.ConeGeometry(0.018, 0.12, 6), trimMat, [side * 0.095, 0.16, -0.02]);
+        earFin.rotation.z = -side * 0.35;
+        earFin.rotation.x = -0.35;
+        head.add(earFin);
+      }
+    }
+
+    // メカ腕
+    const buildMechArm = (sideSign, suffix) => {
+      const shoulder = new THREE.Group();
+      shoulder.name = `Shoulder${suffix}`;
+      shoulder.position.set(sideSign * (isHeavy ? 0.255 : 0.215) * b, 0.215, 0);
+      chest.add(shoulder);
+      shoulder.add(
+        makeMesh(
+          isHeavy ? new THREE.BoxGeometry(0.13, 0.13, 0.13) : new THREE.SphereGeometry(0.068, 10, 10),
+          trimMat,
+          [0, 0.01, 0]
+        )
+      );
+      shoulder.add(makeMesh(new THREE.BoxGeometry(0.088, 0.25, 0.088), armorMat, [0, -0.15, 0]));
+
+      const elbow = new THREE.Group();
+      elbow.name = `Elbow${suffix}`;
+      elbow.position.set(0, -0.29, 0);
+      shoulder.add(elbow);
+      elbow.add(makeMesh(new THREE.SphereGeometry(0.044, 10, 10), frameMat, [0, 0, 0]));
+      elbow.add(makeMesh(new THREE.BoxGeometry(0.082, 0.24, 0.082), armorMat, [0, -0.13, 0]));
+      elbow.add(makeMesh(new THREE.BoxGeometry(0.066, 0.085, 0.075), frameMat, [0, -0.275, 0.008]));
+      return { shoulder, elbow };
+    };
+
+    // メカ脚
+    const buildMechLeg = (sideSign, suffix) => {
+      const hip = new THREE.Group();
+      hip.name = `Hip${suffix}`;
+      hip.position.set(sideSign * this._hipHalfW, 0, 0);
+      hips.add(hip);
+      hip.add(makeMesh(new THREE.SphereGeometry(0.068, 10, 10), frameMat, [0, -0.02, 0]));
+      hip.add(makeMesh(new THREE.BoxGeometry(0.115 * b, 0.36, 0.115 * b), armorMat, [0, -0.22, 0]));
+
+      const knee = new THREE.Group();
+      knee.name = `Knee${suffix}`;
+      knee.position.set(0, -0.42, 0);
+      hip.add(knee);
+      knee.add(makeMesh(new THREE.SphereGeometry(0.055, 10, 10), frameMat, [0, 0, 0]));
+      knee.add(makeMesh(new THREE.BoxGeometry(0.098 * b, 0.36, 0.105 * b), armorMat, [0, -0.2, 0]));
+      knee.add(makeMesh(new THREE.BoxGeometry(0.105 * b, 0.028, 0.11 * b), glowMat, [0, -0.18, 0]));
+
+      const ankle = new THREE.Group();
+      ankle.name = `Ankle${suffix}`;
+      ankle.position.set(0, -0.405, 0);
+      knee.add(ankle);
+      ankle.add(makeMesh(new THREE.BoxGeometry(0.11 * b, 0.08, 0.27), frameMat, [0, -0.044, 0.06]));
+      ankle.add(makeMesh(new THREE.BoxGeometry(0.115 * b, 0.024, 0.15), trimMat, [0, -0.044, 0.05]));
+      return { hip, knee, ankle };
+    };
+
+    const armL = buildMechArm(1, 'L');
+    const armR = buildMechArm(-1, 'R');
+    const legL = buildMechLeg(1, 'L');
+    const legR = buildMechLeg(-1, 'R');
+
+    this.bones = {
+      hips,
+      spine,
+      chest,
+      neck,
+      head,
+      shoulderL: armL.shoulder,
+      elbowL: armL.elbow,
+      shoulderR: armR.shoulder,
+      elbowR: armR.elbow,
+      hipL: legL.hip,
+      kneeL: legL.knee,
+      ankleL: legL.ankle,
+      hipR: legR.hip,
+      kneeR: legR.knee,
+      ankleR: legR.ankle,
+    };
+  }
+
+  /**
+   * 既存モーション更新の直後に呼ばれる：ケンタウロス4脚連動・翼羽ばたき・髪/尻尾揺れ
+   */
+  _updateCharacterExtras(state, progress, dt) {
+    this._extraTime += dt;
+    const t = this._extraTime;
+    const isAir =
+      state === ANIM_STATES.SCISSORS ||
+      state === ANIM_STATES.ROLLING ||
+      state === ANIM_STATES.BLOCK ||
+      (ANIM_STATES.JUMP != null && state === ANIM_STATES.JUMP);
+    const isRun = state === ANIM_STATES.RUN;
+    const isCrouch = state === 'SERVE_RECEIVE_CROUCH';
+
+    // 1. ポニーテール・ロングヘアの揺れ
+    if (this._extraParts.hairPivot) {
+      const swing = isAir ? 0.65 : isRun ? 0.32 + Math.sin(progress * Math.PI * 4) * 0.12 : 0.06 + Math.sin(t * 2.6) * 0.04;
+      this._extraParts.hairPivot.rotation.x = swing;
+      this._extraParts.hairPivot.rotation.z = isRun ? Math.sin(progress * Math.PI * 2) * 0.14 : Math.sin(t * 1.8) * 0.03;
+    }
+
+    // 2. 天使・悪魔の翼の羽ばたき
+    if (this._extraParts.wingL && this._extraParts.wingR) {
+      const flapFreq = isAir ? 14 : isRun ? 8 : 2.6;
+      const flapAmp = isAir ? 0.58 : isRun ? 0.25 : 0.11;
+      const baseOpen = isAir ? 0.12 : 0.32;
+      const angle = baseOpen + Math.sin(t * flapFreq) * flapAmp;
+      this._extraParts.wingL.rotation.y = -angle;
+      this._extraParts.wingR.rotation.y = angle;
+    }
+
+    // 3. 悪魔の尻尾うねり
+    if (this._extraParts.devilTail) {
+      this._extraParts.devilTail.rotation.y = Math.sin(t * (isAir ? 10 : 3.8)) * 0.32;
+      this._extraParts.devilTail.rotation.x = isAir ? -0.35 : Math.sin(t * 2.4) * 0.1;
+    }
+
+    // 4. ケンタウロスの後ろ脚2本＋尻尾を既存モーションと完全同期！
+    if (this._extraParts.centaur) {
+      const { backL, backR, tail } = this._extraParts.centaur;
+      const fHipL = this.bones.hipL.rotation.x;
+      const fHipR = this.bones.hipR.rotation.x;
+
+      if (isRun) {
+        // ギャロップ／トロット連動：前脚と逆位相で後ろ脚が力強く蹴り出す
+        backL.hip.rotation.x = -fHipL * 0.85 - 0.12;
+        backR.hip.rotation.x = -fHipR * 0.85 - 0.12;
+        backL.knee.rotation.x = Math.max(0, fHipL) * 0.95 + 0.18;
+        backR.knee.rotation.x = Math.max(0, fHipR) * 0.95 + 0.18;
+        tail.rotation.x = 0.28 + Math.sin(progress * Math.PI * 4) * 0.15;
+        tail.rotation.y = Math.sin(progress * Math.PI * 2) * 0.22;
+      } else if (isAir) {
+        // 空中アタック・ブロック：後ろ脚を力強く折りたたみ／蹴り伸ばす
+        const kickOut = Math.sin(progress * Math.PI);
+        backL.hip.rotation.x = 0.52 + kickOut * 0.35;
+        backR.hip.rotation.x = 0.35 + kickOut * 0.45;
+        backL.knee.rotation.x = 0.72 * (1 - kickOut * 0.35);
+        backR.knee.rotation.x = 0.82 * (1 - kickOut * 0.35);
+        tail.rotation.x = 0.55;
+        tail.rotation.y = Math.sin(t * 9) * 0.25;
+      } else if (isCrouch) {
+        // サーブレシーブ待機：四脚で低く身構える
+        backL.hip.rotation.x = -0.38;
+        backR.hip.rotation.x = -0.38;
+        backL.knee.rotation.x = 0.68;
+        backR.knee.rotation.x = 0.68;
+        tail.rotation.x = 0.12;
+        tail.rotation.y = Math.sin(t * 4) * 0.12;
+      } else if (
+        state === ANIM_STATES.SERVE ||
+        state === ANIM_STATES.RECEIVE ||
+        state === ANIM_STATES.TOSS
+      ) {
+        // 蹴りモーション中：後ろ脚2本で地面をしっかり踏ん張る（立ち上がりホースキック！）
+        const hipsPitch = this.bones.hips.rotation.x;
+        backL.hip.rotation.x = THREE.MathUtils.clamp(-hipsPitch * 0.75 - 0.18, -0.7, 0.55);
+        backR.hip.rotation.x = THREE.MathUtils.clamp(-hipsPitch * 0.75 - 0.12, -0.7, 0.55);
+        backL.knee.rotation.x = 0.34;
+        backR.knee.rotation.x = 0.28;
+        tail.rotation.x = 0.35;
+        tail.rotation.y = Math.sin(t * 7) * 0.2;
+      } else {
+        // アイドル：四脚で悠然と立ち、尻尾が揺れる
+        const breath = Math.sin(t * 2.4) * 0.03;
+        backL.hip.rotation.x = -0.06 + breath;
+        backR.hip.rotation.x = -0.06 - breath;
+        backL.knee.rotation.x = 0.12;
+        backR.knee.rotation.x = 0.12;
+        tail.rotation.x = 0.05 + Math.sin(t * 2.0) * 0.06;
+        tail.rotation.y = Math.sin(t * 1.9) * 0.18;
+      }
+    }
+  }
+
+  _updateAmbientExtras(dt) {
+    this._extraTime += dt;
+    if (this._extraParts.halo) {
+      this._extraParts.halo.position.y = 0.29 + Math.sin(this._extraTime * 3.2) * 0.015;
+      this._extraParts.halo.rotation.z += dt * 1.4;
+    }
+    if (this._extraParts.robotCore) {
+      const s = 1 + Math.sin(this._extraTime * 5.2) * 0.12;
+      this._extraParts.robotCore.scale.setScalar(s);
+    }
   }
 }

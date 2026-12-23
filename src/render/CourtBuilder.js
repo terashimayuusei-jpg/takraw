@@ -38,6 +38,11 @@ export class CourtBuilder {
     this._isEndlessMode = false;
     this._endlessWins = 0;
     this._animItems = [];
+    this._animItems = [];
+    this._tmpV1 = new THREE.Vector3();
+    this._tmpV2 = new THREE.Vector3();
+    this._tmpDir = new THREE.Vector3();
+    this._zAxis = new THREE.Vector3(0, 0, 1);
   }
 
   build(initialStageId = 'stage_1_local') {
@@ -81,6 +86,9 @@ export class CourtBuilder {
         break;
       case 'stage_7_alien':
         this._buildStageSpacePlanet();
+        break;
+      case 'minigame_gym':
+        this._buildStageMinigameGym();
         break;
       case 'stage_1_local':
       default:
@@ -199,14 +207,83 @@ export class CourtBuilder {
           const s = 1 + wave * 0.8;
           item.obj.scale.set(1 + wave * 0.35, s, 1 + wave * 0.35);
         }
+      } else if (item.type === 'workout_bench') {
+        const lift = 0.5 - 0.5 * Math.cos(this._crowdTime * item.speed + item.phase);
+        const barY = 0.78 + lift * 0.44;
+        item.barbell.position.y = barY;
+        const elbowY = 0.48 + lift * 0.36;
+        const elbowXOff = 0.44 - lift * 0.08;
+        for (const side of [-1, 1]) {
+          const shoulder = this._tmpV1.set(side * 0.23, 0.58, -0.2);
+          const elbow = this._tmpV2.set(side * elbowXOff, elbowY, -0.2);
+          this._orientLimbLocal(side < 0 ? item.uArmL : item.uArmR, shoulder, elbow);
+          const hand = this._tmpV1.set(side * 0.36, barY, -0.2);
+          this._orientLimbLocal(side < 0 ? item.fArmL : item.fArmR, elbow, hand);
+        }
+      } else if (item.type === 'workout_curl') {
+        const isPress = item.variant === 'press';
+        for (const side of [-1, 1]) {
+          const phaseOffset = !isPress && side > 0 ? Math.PI : 0;
+          const lift = 0.5 - 0.5 * Math.cos(this._crowdTime * item.speed + item.phase + phaseOffset);
+          const shoulder = this._tmpV1.set(side * 0.24, 1.38, 0.0);
+          let elbow;
+          let handX;
+          let handY;
+          let handZ;
+          if (isPress) {
+            elbow = this._tmpV2.set(side * (0.38 - lift * 0.07), 1.24 + lift * 0.36, 0.04);
+            handX = side * (0.4 - lift * 0.1);
+            handY = 1.54 + lift * 0.4;
+            handZ = 0.07;
+          } else {
+            elbow = this._tmpV2.set(side * 0.26, 1.04, 0.03 + lift * 0.04);
+            const ang = -0.25 + lift * 2.15;
+            handX = side * 0.26;
+            handY = 1.04 - Math.cos(ang) * 0.31;
+            handZ = 0.05 + Math.sin(ang) * 0.31;
+          }
+          this._orientLimbLocal(side < 0 ? item.uArmL : item.uArmR, shoulder, elbow);
+          const hand = this._tmpV1.set(handX, handY, handZ);
+          this._orientLimbLocal(side < 0 ? item.fArmL : item.fArmR, elbow, hand);
+          const db = side < 0 ? item.dbL : item.dbR;
+          db.position.set(handX, handY, handZ);
+          db.rotation.z = isPress ? 0 : side * 0.1;
+        }
+      } else if (item.type === 'workout_squat') {
+        const depth = 0.5 - 0.5 * Math.cos(this._crowdTime * item.speed + item.phase);
+        const hipY = 0.9 - depth * 0.34;
+        const hipZ = -depth * 0.14;
+        const shY = hipY + 0.52 - depth * 0.05;
+        const shZ = hipZ + depth * 0.16;
+
+        item.torso.position.set(0, (hipY + shY) * 0.5, (hipZ + shZ) * 0.5);
+        item.torso.rotation.x = depth * 0.32;
+        item.head.position.set(0, shY + 0.18, shZ + 0.04);
+        item.barbell.position.set(0, shY + 0.04, shZ - 0.08);
+
+        for (const side of [-1, 1]) {
+          const hip = this._tmpV1.set(side * 0.13, hipY, hipZ);
+          const knee = this._tmpV2.set(side * 0.16, 0.47 - depth * 0.04, 0.04 + depth * 0.22);
+          this._orientLimbLocal(side < 0 ? item.thighL : item.thighR, hip, knee);
+          const ankle = this._tmpV1.set(side * 0.15, 0.06, 0.0);
+          this._orientLimbLocal(side < 0 ? item.shinL : item.shinR, knee, ankle);
+
+          const shoulder = this._tmpV1.set(side * 0.22, shY - 0.02, shZ);
+          const elbow = this._tmpV2.set(side * 0.42, shY - 0.16, shZ - 0.14);
+          this._orientLimbLocal(side < 0 ? item.uArmL : item.uArmR, shoulder, elbow);
+          const grip = this._tmpV1.set(side * 0.46, shY + 0.04, shZ - 0.08);
+          this._orientLimbLocal(side < 0 ? item.fArmL : item.fArmR, elbow, grip);
+        }
       } else if (item.type === 'sweep') {
         item.obj.rotation.z = item.baseRotZ + Math.sin(this._crowdTime * item.speed + item.phase) * item.amp;
       }
+      
     }
   }
 
   _resolveStageKey(stageId) {
     const key = String(stageId || 'stage_1_local').toLowerCase();
+    if (key.includes('minigame') || key.includes('gym')) return 'minigame_gym';
     if (key.includes('japan') || key === '2') return 'stage_2_japan';
     if (key.includes('indonesia') || key === '3') return 'stage_3_indonesia';
     if (key.includes('korea') || key === '4') return 'stage_4_korea';
@@ -3952,6 +4029,924 @@ export class CourtBuilder {
     drawGlow(160, 120, 150, 'rgba(139, 92, 246, 0.55)');
     drawGlow(330, 110, 160, 'rgba(6, 182, 212, 0.5)');
     drawGlow(250, 150, 130, 'rgba(236, 72, 153, 0.38)');
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+  /* ==========================================================================
+   * MINIGAME DEDICATED STAGE：コンクリート打ちっぱなし・トレーニングジム
+   * ========================================================================== */
+  _buildStageMinigameGym() {
+    this.scene.background = new THREE.Color(0x1f242c);
+    this.scene.fog = new THREE.Fog(0x1f242c, 26, 62);
+
+    // インダストリアルジムらしいクリアな室内光＋程よい陰影
+    this.stageGroup.add(new THREE.HemisphereLight(0xeef2f7, 0x3b4048, 0.78));
+    const gymLightA = new THREE.PointLight(0xfff7ed, 4.2, 34, 1.3);
+    gymLightA.position.set(-5.5, 8.8, -6.5);
+    const gymLightB = new THREE.PointLight(0xe0f2fe, 4.0, 34, 1.3);
+    gymLightB.position.set(5.5, 8.8, -4.0);
+    const gymLightC = new THREE.PointLight(0xfef3c7, 3.2, 32, 1.4);
+    gymLightC.position.set(0, 8.8, 6.5);
+    this.stageGroup.add(gymLightA, gymLightB, gymLightC);
+
+    const hallW = 24.0;
+    const hallL = 32.0;
+    const hallH = 10.4;
+
+    // 1. 全面ラバーマット床（ジム用の細かいチップ入り黒ラバー）
+    const rubberTex = this._createGymRubberFloorTexture();
+    rubberTex.repeat.set(hallW / 2.4, hallL / 2.4);
+    const rubberFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(hallW, hallL),
+      new THREE.MeshStandardMaterial({
+        map: rubberTex,
+        roughness: 0.84,
+        metalness: 0.06,
+      })
+    );
+    rubberFloor.rotation.x = -Math.PI / 2;
+    rubberFloor.position.y = -0.012;
+    rubberFloor.receiveShadow = true;
+    this.stageGroup.add(rubberFloor);
+
+    // トレーニングコートエリア（視認性を確保したスレートグレーのスポーツラバー＋黄色枠）
+    const trimFrame = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.6, 19.6),
+      new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.65 })
+    );
+    trimFrame.rotation.x = -Math.PI / 2;
+    trimFrame.position.y = -0.008;
+    this.stageGroup.add(trimFrame);
+
+    const runoff = new THREE.Mesh(
+      new THREE.PlaneGeometry(11.3, 19.3),
+      new THREE.MeshStandardMaterial({ color: 0x2a303a, roughness: 0.74 })
+    );
+    runoff.rotation.x = -Math.PI / 2;
+    runoff.position.y = -0.004;
+    runoff.receiveShadow = true;
+    this.stageGroup.add(runoff);
+
+    const inCourt = new THREE.Mesh(
+      new THREE.PlaneGeometry(COURT.WIDTH, COURT.LENGTH),
+      new THREE.MeshStandardMaterial({ color: 0x3b4452, roughness: 0.68 })
+    );
+    inCourt.rotation.x = -Math.PI / 2;
+    inCourt.position.y = 0;
+    inCourt.receiveShadow = true;
+    this.stageGroup.add(inCourt);
+
+    this._buildCourtLines({ color: 0xf8fafc });
+
+    // 2. コンクリート打ちっぱなし外壁＆構造柱（コンパネ目地＋Pコン穴バンプ付き）
+    const { map: concMap, bumpMap: concBump } = this._createExposedConcreteTextures();
+    const makeConcMat = (rx, ry) => {
+      const m = concMap.clone();
+      const b = concBump.clone();
+      m.needsUpdate = true;
+      b.needsUpdate = true;
+      m.repeat.set(rx, ry);
+      b.repeat.set(rx, ry);
+      return new THREE.MeshStandardMaterial({
+        map: m,
+        bumpMap: b,
+        bumpScale: 0.032,
+        roughness: 0.9,
+        metalness: 0.04,
+      });
+    };
+
+    const frontBackMat = makeConcMat(5, 2.2);
+    const sideWallMat = makeConcMat(6.5, 2.2);
+    const addWall = (w, h, x, y, z, ry, mat) => {
+      const wall = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      wall.position.set(x, y, z);
+      wall.rotation.y = ry;
+      wall.receiveShadow = true;
+      this.stageGroup.add(wall);
+    };
+    addWall(hallW, hallH, 0, hallH * 0.5, -hallL * 0.5, 0, frontBackMat);
+    addWall(hallW, hallH, 0, hallH * 0.5, hallL * 0.5, Math.PI, frontBackMat);
+    addWall(hallL, hallH, -hallW * 0.5, hallH * 0.5, 0, Math.PI * 0.5, sideWallMat);
+    addWall(hallL, hallH, hallW * 0.5, hallH * 0.5, 0, -Math.PI * 0.5, sideWallMat);
+
+    // 打ちっぱなしコンクリート柱＋黒い幅木
+    const pillarMat = makeConcMat(0.6, 2.2);
+    const baseboardMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.8 });
+    for (const xSign of [-1, 1]) {
+      for (let z = -12; z <= 12; z += 6) {
+        const pil = new THREE.Mesh(new THREE.BoxGeometry(0.75, hallH, 0.75), pillarMat);
+        pil.position.set(xSign * (hallW * 0.5 - 0.32), hallH * 0.5, z);
+        this.stageGroup.add(pil);
+      }
+      const bb = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.24, hallL), baseboardMat);
+      bb.position.set(xSign * (hallW * 0.5 - 0.04), 0.12, 0);
+      this.stageGroup.add(bb);
+    }
+    const backBb = new THREE.Mesh(new THREE.BoxGeometry(hallW, 0.24, 0.08), baseboardMat);
+    backBb.position.set(0, 0.12, -hallL * 0.5 + 0.04);
+    this.stageGroup.add(backBb);
+
+    // 3. 露出天井・鉄骨H鋼梁・銀色の空調ダクト・吊り下げインダストリアルLED
+    const ceil = new THREE.Mesh(
+      new THREE.PlaneGeometry(hallW, hallL),
+      new THREE.MeshBasicMaterial({ color: 0x222730 })
+    );
+    ceil.rotation.x = Math.PI / 2;
+    ceil.position.y = hallH;
+    this.stageGroup.add(ceil);
+
+    const ironMat = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.5, metalness: 0.72 });
+    const ductMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.36, metalness: 0.78 });
+    const ledMat = new THREE.MeshBasicMaterial({ color: 0xfffbeb });
+    const cordMat = new THREE.MeshBasicMaterial({ color: 0x111827 });
+
+    // 空調スパイラルダクト（左右2本）
+    for (const dx of [-7.8, 7.8]) {
+      const duct = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, hallL - 1.2, 14), ductMat);
+      duct.rotation.x = Math.PI / 2;
+      duct.position.set(dx, hallH - 0.95, 0);
+      this.stageGroup.add(duct);
+    }
+
+    for (let z = -12.5; z <= 12.5; z += 5.0) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(hallW - 0.4, 0.38, 0.24), ironMat);
+      beam.position.set(0, hallH - 0.45, z);
+      this.stageGroup.add(beam);
+
+      for (const lx of [-5.8, 0, 5.8]) {
+        const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.9, 6), cordMat);
+        cord.position.set(lx, hallH - 1.05, z);
+        const shade = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.42, 0.26, 12), ironMat);
+        shade.position.set(lx, hallH - 1.55, z);
+        const bulb = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.06, 12), ledMat);
+        bulb.position.set(lx, hallH - 1.67, z);
+        this.stageGroup.add(cord, shade, bulb);
+      }
+    }
+
+    // 4. 奥壁のステンシルロゴ・大型デジタルタイマー・壁掛け大型ジムミラー
+    const logoTex = this._createTextSignTexture(
+      ['IRON CONCRETE GYM', 'TAKRAW TRAINING LAB'],
+      {
+        width: 1024,
+        height: 220,
+        bg: '#181c22',
+        border: '#eab308',
+        textColor: '#f8fafc',
+        subColor: '#eab308',
+      }
+    );
+    const logoBoard = new THREE.Mesh(
+      new THREE.PlaneGeometry(8.2, 1.7),
+      new THREE.MeshBasicMaterial({ map: logoTex })
+    );
+    logoBoard.position.set(0, 6.2, -hallL * 0.5 + 0.06);
+    this.stageGroup.add(logoBoard);
+
+    const timerTex = this._createTextSignTexture(['WORKOUT TIMER   00:60'], {
+      width: 512,
+      height: 112,
+      bg: '#090d14',
+      border: '#334155',
+      textColor: '#ef4444',
+      glow: true,
+    });
+    const wallTimer = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.68, 0.14),
+      new THREE.MeshBasicMaterial({ map: timerTex })
+    );
+    wallTimer.position.set(0, 4.45, -hallL * 0.5 + 0.12);
+    this.stageGroup.add(wallTimer);
+
+    // 大型ジムミラー（奥中央・左右のダンベルラック背後）
+    const mirrorTex = this._createGymMirrorTexture();
+    const mirrorMat = new THREE.MeshStandardMaterial({
+      map: mirrorTex,
+      roughness: 0.08,
+      metalness: 0.85,
+    });
+    const addGymMirror = (w, h, x, y, z, ry) => {
+      const g = new THREE.Group();
+      g.position.set(x, y, z);
+      g.rotation.y = ry;
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(w + 0.14, h + 0.14, 0.06), ironMat);
+      const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mirrorMat);
+      glass.position.z = 0.036;
+      g.add(frame, glass);
+      this.stageGroup.add(g);
+    };
+    addGymMirror(6.8, 2.5, 0, 1.85, -hallL * 0.5 + 0.05, 0);
+    addGymMirror(7.6, 2.5, hallW * 0.5 - 0.06, 1.85, -4.5, -Math.PI * 0.5);
+    addGymMirror(6.4, 2.5, -hallW * 0.5 + 0.06, 1.85, -4.8, Math.PI * 0.5);
+
+    // 5. ジム器具配置（パワーラック・ダンベルラック・プレートツリー・床置きバーベル・プライオボックス・サンドバッグ）
+    const steelFrameMat = new THREE.MeshStandardMaterial({ color: 0x181c22, roughness: 0.45, metalness: 0.72 });
+    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.22, metalness: 0.92 });
+    const benchPadMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.62 });
+
+    // 奥左右＋右サイドにパワーラック
+    this._addPowerRack(-7.2, -13.5, 0, steelFrameMat, chromeMat, true);
+    this._addPowerRack(7.2, -13.5, 0, steelFrameMat, chromeMat, false); // スクワット用
+    this._addPowerRack(9.8, 2.2, -Math.PI * 0.5, steelFrameMat, chromeMat, false); // スクワット用
+
+    // ダンベルラック（奥中央ミラー前・右壁ミラー前・左壁ミラー前）
+    this._addDumbbellRack(0, -14.8, 0, steelFrameMat, chromeMat);
+    this._addDumbbellRack(10.8, -4.5, -Math.PI * 0.5, steelFrameMat, chromeMat);
+    this._addDumbbellRack(-10.8, -4.8, Math.PI * 0.5, steelFrameMat, chromeMat);
+
+    // プレートツリー＆床置きデッドリフト用バーベル
+    this._addPlateTree(-9.8, -12.6, steelFrameMat);
+    this._addPlateTree(9.8, -12.6, steelFrameMat);
+    this._addPlateTree(-10.4, 5.8, steelFrameMat);
+
+    const deadliftBarL = this._createBarbell(2.2, [0xdc2626, 0x2563eb], chromeMat);
+    deadliftBarL.position.set(-8.6, 0.225, -8.6);
+    deadliftBarL.rotation.y = Math.PI * 0.5;
+    this.stageGroup.add(deadliftBarL);
+
+    const deadliftBarR = this._createBarbell(2.2, [0x2563eb, 0xeab308], chromeMat);
+    deadliftBarR.position.set(8.6, 0.225, -9.2);
+    deadliftBarR.rotation.y = Math.PI * 0.5;
+    this.stageGroup.add(deadliftBarR);
+
+    // プライオボックス（ジャンプトレ用木箱）＆ケトルベル＆吊り下げサンドバッグ
+    const plyoWoodMat = new THREE.MeshStandardMaterial({ color: 0xb0834d, roughness: 0.78 });
+    const plyoSpecs = [
+      [-9.6, 8.2, 0.75, 0.62, 0.62],
+      [-8.5, 8.6, 0.58, 0.48, 0.52],
+      [9.4, 8.4, 0.72, 0.6, 0.6],
+    ];
+    for (const [px, pz, w, h, d] of plyoSpecs) {
+      const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), plyoWoodMat);
+      box.position.set(px, h * 0.5, pz);
+      box.castShadow = true;
+      box.receiveShadow = true;
+      this.stageGroup.add(box);
+    }
+
+    // 天井から吊り下げた黒いサンドバッグ（左奥・右奥）
+    const bagMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.72 });
+    const bagTrimMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.65 });
+    for (const [bx, bz] of [[-10.2, -9.8], [10.2, 6.2]]) {
+      const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, hallH - 2.35, 6), chromeMat);
+      chain.position.set(bx, 2.35 + (hallH - 2.35) * 0.5, bz);
+      const bag = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 1.45, 14), bagMat);
+      bag.position.set(bx, 1.65, bz);
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.245, 0.245, 0.22, 14), bagTrimMat);
+      stripe.position.set(bx, 2.05, bz);
+      this.stageGroup.add(chain, bag, stripe);
+    }
+
+    // 観客用フラットベンチ（コート左右脇）
+    const benchPositions = [
+      { x: -7.5, z: -1.0, ry: Math.PI * 0.5 },
+      { x: -7.5, z: 3.4, ry: Math.PI * 0.5 },
+      { x: 7.5, z: -1.6, ry: -Math.PI * 0.5 },
+      { x: 7.5, z: 4.8, ry: -Math.PI * 0.5 },
+    ];
+    for (const bp of benchPositions) {
+      const bench = new THREE.Group();
+      bench.position.set(bp.x, 0, bp.z);
+      bench.rotation.y = bp.ry;
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.1, 0.46), benchPadMat);
+      pad.position.y = 0.44;
+      for (const lx of [-0.78, 0.78]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.4), steelFrameMat);
+        leg.position.set(lx, 0.21, 0);
+        bench.add(leg);
+      }
+      bench.add(pad);
+      this.stageGroup.add(bench);
+    }
+
+    // 6. 筋トレしているトレーニー（計7人：ベンチプレス×2・スクワット×2・ダンベル×3）
+    this._addBenchPressWithLifter({
+      x: -9.5,
+      z: 1.4,
+      rotY: Math.PI * 0.5,
+      shirtColor: 0xef4444,
+      pantsColor: 0x111827,
+      skinColor: 0xd9a680,
+      phase: 0.2,
+      speed: 2.3,
+      frameMat: steelFrameMat,
+      padMat: benchPadMat,
+      chromeMat,
+    });
+    this._addBenchPressWithLifter({
+      x: -9.5,
+      z: -1.6,
+      rotY: Math.PI * 0.5,
+      shirtColor: 0x0ea5e9,
+      pantsColor: 0x1e293b,
+      skinColor: 0xc68960,
+      phase: 1.9,
+      speed: 2.0,
+      frameMat: steelFrameMat,
+      padMat: benchPadMat,
+      chromeMat,
+    });
+
+    // パワーラック前でバーベルスクワット×2
+    this._addSquatLifter({
+      x: 7.2,
+      z: -12.6,
+      rotY: 0,
+      shirtColor: 0xfacc15,
+      pantsColor: 0x18181b,
+      skinColor: 0xd19a75,
+      phase: 0.6,
+      speed: 1.85,
+      chromeMat,
+    });
+    this._addSquatLifter({
+      x: 8.9,
+      z: 2.2,
+      rotY: -Math.PI * 0.5,
+      shirtColor: 0x10b981,
+      pantsColor: 0x0f172a,
+      skinColor: 0xe2b896,
+      phase: 2.4,
+      speed: 2.05,
+      chromeMat,
+    });
+
+    // ダンベルラック＆鏡の前でダンベルカール／ショルダープレス×3
+    this._addDumbbellLifter({
+      x: -1.4,
+      z: -13.4,
+      rotY: Math.PI,
+      variant: 'curl',
+      shirtColor: 0x3b82f6,
+      pantsColor: 0x1e293b,
+      skinColor: 0xd8ad89,
+      phase: 0.0,
+      speed: 2.8,
+      chromeMat,
+    });
+    this._addDumbbellLifter({
+      x: 1.7,
+      z: -13.4,
+      rotY: Math.PI,
+      variant: 'press',
+      shirtColor: 0xf97316,
+      pantsColor: 0x18181b,
+      skinColor: 0xb87a52,
+      phase: 1.2,
+      speed: 2.2,
+      chromeMat,
+    });
+    this._addDumbbellLifter({
+      x: 9.4,
+      z: -4.6,
+      rotY: Math.PI * 0.5,
+      variant: 'curl',
+      shirtColor: 0xe2e8f0,
+      pantsColor: 0x1e293b,
+      skinColor: 0xe2b896,
+      phase: 2.6,
+      speed: 2.6,
+      chromeMat,
+    });
+
+    // 7. コートを見守るジム仲間・観客（控えめに16人：ベンチ着席＋立ち見）
+    const rand = this._makeSeededRand(808);
+    const gymWearColors = [0x111827, 0x334155, 0x1d4ed8, 0xdc2626, 0x0f766e, 0xe2e8f0, 0x475569, 0xca8a04];
+    const skins = [0xe2b896, 0xd9a680, 0xc68960, 0xb87a52];
+    const crowdSpecs = [
+      // 左ベンチ着席＆立ち見
+      { x: -7.5, y: 0, z: -1.55, ry: Math.PI * 0.5, seated: true },
+      { x: -7.5, y: 0, z: -0.45, ry: Math.PI * 0.5, seated: true },
+      { x: -7.5, y: 0, z: 2.9, ry: Math.PI * 0.5, seated: true },
+      { x: -7.5, y: 0, z: 3.9, ry: Math.PI * 0.5, seated: true },
+      { x: -7.1, y: 0, z: -5.4, ry: Math.PI * 0.5, seated: false },
+      { x: -7.1, y: 0, z: 6.1, ry: Math.PI * 0.5, seated: false },
+      // 右ベンチ着席＆立ち見
+      { x: 7.5, y: 0, z: -2.1, ry: -Math.PI * 0.5, seated: true },
+      { x: 7.5, y: 0, z: -1.0, ry: -Math.PI * 0.5, seated: true },
+      { x: 7.5, y: 0, z: 4.3, ry: -Math.PI * 0.5, seated: true },
+      { x: 7.5, y: 0, z: 5.3, ry: -Math.PI * 0.5, seated: true },
+      { x: 7.1, y: 0, z: -6.2, ry: -Math.PI * 0.5, seated: false },
+      { x: 7.1, y: 0, z: 1.0, ry: -Math.PI * 0.5, seated: false },
+      // 奥側立ち見（数名）
+      { x: -4.2, y: 0, z: -11.4, ry: 0, seated: false },
+      { x: -2.8, y: 0, z: -11.6, ry: 0, seated: false },
+      { x: 2.6, y: 0, z: -11.6, ry: 0, seated: false },
+      { x: 4.3, y: 0, z: -11.3, ry: 0, seated: false },
+    ];
+    const people = crowdSpecs.map((c) => ({
+      x: c.x,
+      y: c.y,
+      z: c.z,
+      rotY: c.ry,
+      seated: c.seated,
+      shirtColor: gymWearColors[Math.floor(rand() * gymWearColors.length)],
+      skinColor: skins[Math.floor(rand() * skins.length)],
+      hatColor: rand() > 0.78 ? 0x18181b : null,
+      phase: rand() * Math.PI * 2,
+    }));
+    this._addSpectators(people);
+  }
+
+  _orientLimbLocal(mesh, pA, pB) {
+    this._tmpDir.subVectors(pB, pA);
+    const len = this._tmpDir.length();
+    if (len < 1e-4) return;
+    mesh.position.copy(pA).addScaledVector(this._tmpDir, 0.5);
+    mesh.scale.set(1, 1, len);
+    this._tmpDir.divideScalar(len);
+    mesh.quaternion.setFromUnitVectors(this._zAxis, this._tmpDir);
+  }
+
+  _createBarbell(barLength = 2.15, plateColors = [0xdc2626, 0x2563eb], chromeMat) {
+    const g = new THREE.Group();
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.018, barLength, 10),
+      chromeMat
+    );
+    shaft.rotation.z = Math.PI / 2;
+    g.add(shaft);
+
+    const sleeveGeo = new THREE.CylinderGeometry(0.028, 0.028, 0.34, 10);
+    sleeveGeo.rotateZ(Math.PI / 2);
+    for (const sign of [-1, 1]) {
+      const sleeve = new THREE.Mesh(sleeveGeo, chromeMat);
+      sleeve.position.x = sign * (barLength * 0.5 - 0.17);
+      g.add(sleeve);
+
+      plateColors.forEach((col, idx) => {
+        const radius = 0.22 - idx * 0.022;
+        const plate = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius, radius, 0.045, 16),
+          new THREE.MeshStandardMaterial({ color: col, roughness: 0.65, metalness: 0.12 })
+        );
+        plate.rotation.z = Math.PI / 2;
+        plate.position.x = sign * (barLength * 0.5 - 0.27 + idx * 0.06);
+        g.add(plate);
+      });
+    }
+    return g;
+  }
+
+  _addPowerRack(x, z, rotY, frameMat, chromeMat, withStoredBarbell = true) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = rotY;
+
+    const w = 1.24;
+    const d = 1.2;
+    const h = 2.35;
+    for (const px of [-w * 0.5, w * 0.5]) {
+      for (const pz of [-d * 0.5, d * 0.5]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.075, h, 0.075), frameMat);
+        post.position.set(px, h * 0.5, pz);
+        post.castShadow = true;
+        g.add(post);
+      }
+      // 上部・下部・セーフティバー（奥行き方向）
+      const topSide = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, d), frameMat);
+      topSide.position.set(px, h - 0.04, 0);
+      const botSide = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, d + 0.12), frameMat);
+      botSide.position.set(px, 0.04, 0);
+      const safety = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, d), chromeMat);
+      safety.position.set(px, 0.85, 0);
+      g.add(topSide, botSide, safety);
+    }
+
+    // 上部クロスバー＋懸垂バー
+    const backCross = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.08), frameMat);
+    backCross.position.set(0, h - 0.05, -d * 0.5);
+    const botBack = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.08), frameMat);
+    botBack.position.set(0, 0.04, -d * 0.5);
+    const pullupBar = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, w, 10), chromeMat);
+    pullupBar.rotation.z = Math.PI / 2;
+    pullupBar.position.set(0, h - 0.05, d * 0.5);
+    g.add(backCross, botBack, pullupBar);
+
+    if (withStoredBarbell) {
+      const bar = this._createBarbell(2.15, [0xdc2626, 0x2563eb, 0x18181b], chromeMat);
+      bar.position.set(0, 1.38, d * 0.5 - 0.06);
+      g.add(bar);
+    }
+
+    this.stageGroup.add(g);
+  }
+
+  _addDumbbellRack(x, z, rotY, frameMat, chromeMat) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = rotY;
+
+    const rackW = 4.2;
+    for (const lx of [-rackW * 0.45, 0, rackW * 0.45]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.88, 0.58), frameMat);
+      leg.position.set(lx, 0.44, 0);
+      g.add(leg);
+    }
+    const dbMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65, metalness: 0.25 });
+    const shelves = [
+      { y: 0.42, z: 0.14, rBase: 0.078 },
+      { y: 0.84, z: -0.06, rBase: 0.062 },
+    ];
+    for (const sh of shelves) {
+      const tray = new THREE.Mesh(new THREE.BoxGeometry(rackW, 0.05, 0.34), frameMat);
+      tray.position.set(0, sh.y, sh.z);
+      tray.rotation.x = 0.16;
+      g.add(tray);
+
+      const count = 10;
+      for (let i = 0; i < count; i++) {
+        const dx = -rackW * 0.44 + (i / (count - 1)) * (rackW * 0.88);
+        const r = sh.rBase + (i / count) * 0.025;
+        const db = new THREE.Group();
+        db.position.set(dx, sh.y + r + 0.02, sh.z);
+
+        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.18, 8), chromeMat);
+        handle.rotation.x = Math.PI / 2;
+        const w1 = new THREE.Mesh(new THREE.CylinderGeometry(r, r, 0.055, 8), dbMat);
+        w1.rotation.x = Math.PI / 2;
+        w1.position.z = -0.1;
+        const w2 = w1.clone();
+        w2.position.z = 0.1;
+        db.add(handle, w1, w2);
+        g.add(db);
+      }
+    }
+    this.stageGroup.add(g);
+  }
+
+  _addPlateTree(x, z, frameMat) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.06, 0.75), frameMat);
+    base.position.y = 0.03;
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 1.18, 0.09), frameMat);
+    post.position.y = 0.6;
+    g.add(base, post);
+
+    const tiers = [
+      { y: 0.36, r: 0.22, color: 0xdc2626 },
+      { y: 0.78, r: 0.19, color: 0x2563eb },
+      { y: 1.06, r: 0.15, color: 0xeab308 },
+    ];
+    for (const t of tiers) {
+      const peg = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.62, 8), frameMat);
+      peg.rotation.z = Math.PI / 2;
+      peg.position.y = t.y;
+      g.add(peg);
+
+      const pMat = new THREE.MeshStandardMaterial({ color: t.color, roughness: 0.65 });
+      for (const side of [-1, 1]) {
+        for (let k = 0; k < 2; k++) {
+          const plate = new THREE.Mesh(new THREE.CylinderGeometry(t.r, t.r, 0.045, 16), pMat);
+          plate.rotation.z = Math.PI / 2;
+          plate.position.set(side * (0.14 + k * 0.06), t.y, 0);
+          g.add(plate);
+        }
+      }
+    }
+    this.stageGroup.add(g);
+  }
+
+  _addBenchPressWithLifter({ x, z, rotY, shirtColor, pantsColor, skinColor, phase, speed, frameMat, padMat, chromeMat }) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = rotY;
+
+    // ベンチ本体＋バーベルラック支柱
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.1, 1.32), padMat);
+    pad.position.set(0, 0.44, 0.05);
+    const legF = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.4, 0.08), frameMat);
+    legF.position.set(0, 0.2, 0.56);
+    const legB = new THREE.Mesh(new THREE.BoxGeometry(1.16, 0.08, 0.08), frameMat);
+    legB.position.set(0, 0.04, -0.45);
+    g.add(pad, legF, legB);
+
+    for (const sx of [-0.54, 0.54]) {
+      const upright = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.18, 0.07), frameMat);
+      upright.position.set(sx, 0.59, -0.45);
+      g.add(upright);
+    }
+
+    // 仰向けのトレーニー
+    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.68 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.78 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.62 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x171717, roughness: 0.85 });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.2, 0.54), shirtMat);
+    torso.position.set(0, 0.58, -0.02);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), skinMat);
+    head.position.set(0, 0.58, -0.43);
+    const hair = new THREE.Mesh(
+      new THREE.SphereGeometry(0.136, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      hairMat
+    );
+    hair.rotation.x = -Math.PI * 0.5;
+    hair.position.set(0, 0.58, -0.45);
+    g.add(torso, head, hair);
+
+    for (const sx of [-0.11, 0.11]) {
+      const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 0.42), pantsMat);
+      thigh.position.set(sx, 0.54, 0.44);
+      const shin = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.46, 0.11), skinMat);
+      shin.position.set(sx, 0.24, 0.65);
+      g.add(thigh, shin);
+    }
+
+    const limbGeo = new THREE.BoxGeometry(0.092, 0.092, 1);
+    const uArmL = new THREE.Mesh(limbGeo, skinMat);
+    const uArmR = new THREE.Mesh(limbGeo, skinMat);
+    const fArmL = new THREE.Mesh(limbGeo, skinMat);
+    const fArmR = new THREE.Mesh(limbGeo, skinMat);
+    const barbell = this._createBarbell(2.05, [0xdc2626, 0x2563eb], chromeMat);
+    barbell.position.set(0, 0.95, -0.2);
+
+    g.add(uArmL, uArmR, fArmL, fArmR, barbell);
+    this.stageGroup.add(g);
+
+    this._animItems.push({
+      type: 'workout_bench',
+      barbell,
+      uArmL,
+      uArmR,
+      fArmL,
+      fArmR,
+      phase,
+      speed,
+    });
+  }
+
+  _addDumbbellLifter({ x, z, rotY, variant = 'curl', shirtColor, pantsColor, skinColor, phase, speed, chromeMat }) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = rotY;
+
+    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.68 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.78 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.62 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0x171717, roughness: 0.85 });
+    const dbMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.6 });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.54, 0.22), shirtMat);
+    torso.position.y = 1.18;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), skinMat);
+    head.position.y = 1.62;
+    const hair = new THREE.Mesh(
+      new THREE.SphereGeometry(0.142, 10, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      hairMat
+    );
+    hair.position.y = 1.64;
+    g.add(torso, head, hair);
+
+    for (const sx of [-0.11, 0.11]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.9, 0.14), pantsMat);
+      leg.position.set(sx, 0.45, 0);
+      g.add(leg);
+    }
+
+    const limbGeo = new THREE.BoxGeometry(0.09, 0.09, 1);
+    const uArmL = new THREE.Mesh(limbGeo, skinMat);
+    const uArmR = new THREE.Mesh(limbGeo, skinMat);
+    const fArmL = new THREE.Mesh(limbGeo, skinMat);
+    const fArmR = new THREE.Mesh(limbGeo, skinMat);
+
+    const makeHandDb = () => {
+      const db = new THREE.Group();
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.22, 8), chromeMat);
+      handle.rotation.z = Math.PI / 2;
+      const wL = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.078, 0.055, 8), dbMat);
+      wL.rotation.z = Math.PI / 2;
+      wL.position.x = -0.11;
+      const wR = wL.clone();
+      wR.position.x = 0.11;
+      db.add(handle, wL, wR);
+      return db;
+    };
+    const dbL = makeHandDb();
+    const dbR = makeHandDb();
+
+    g.add(uArmL, uArmR, fArmL, fArmR, dbL, dbR);
+    this.stageGroup.add(g);
+
+    this._animItems.push({
+      type: 'workout_curl',
+      variant,
+      uArmL,
+      uArmR,
+      fArmL,
+      fArmR,
+      dbL,
+      dbR,
+      phase,
+      speed,
+    });
+  }
+
+  _addSquatLifter({ x, z, rotY, shirtColor, pantsColor, skinColor, phase, speed, chromeMat }) {
+    const g = new THREE.Group();
+    g.position.set(x, 0, z);
+    g.rotation.y = rotY;
+
+    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.68 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.78 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.62 });
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.54, 0.22), shirtMat);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.135, 10, 8), skinMat);
+
+    const legGeo = new THREE.BoxGeometry(0.13, 0.13, 1);
+    const armGeo = new THREE.BoxGeometry(0.09, 0.09, 1);
+    const thighL = new THREE.Mesh(legGeo, pantsMat);
+    const thighR = new THREE.Mesh(legGeo, pantsMat);
+    const shinL = new THREE.Mesh(legGeo, skinMat);
+    const shinR = new THREE.Mesh(legGeo, skinMat);
+    const uArmL = new THREE.Mesh(armGeo, skinMat);
+    const uArmR = new THREE.Mesh(armGeo, skinMat);
+    const fArmL = new THREE.Mesh(armGeo, skinMat);
+    const fArmR = new THREE.Mesh(armGeo, skinMat);
+
+    const barbell = this._createBarbell(2.1, [0x2563eb, 0xeab308], chromeMat);
+    g.add(torso, head, thighL, thighR, shinL, shinR, uArmL, uArmR, fArmL, fArmR, barbell);
+    this.stageGroup.add(g);
+
+    this._animItems.push({
+      type: 'workout_squat',
+      torso,
+      head,
+      thighL,
+      thighR,
+      shinL,
+      shinR,
+      uArmL,
+      uArmR,
+      fArmL,
+      fArmR,
+      barbell,
+      phase,
+      speed,
+    });
+  }
+
+  _createExposedConcreteTextures() {
+    const size = 512;
+    const cCanvas = document.createElement('canvas');
+    const bCanvas = document.createElement('canvas');
+    cCanvas.width = bCanvas.width = size;
+    cCanvas.height = bCanvas.height = size;
+    const cCtx = cCanvas.getContext('2d');
+    const bCtx = bCanvas.getContext('2d');
+
+    cCtx.fillStyle = '#828890';
+    cCtx.fillRect(0, 0, size, size);
+    bCtx.fillStyle = 'rgb(165, 165, 165)';
+    bCtx.fillRect(0, 0, size, size);
+
+    const rand = this._makeSeededRand(818);
+    // コンクリート特有の淡い色ムラと微細な気泡
+    for (let i = 0; i < 420; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 10 + rand() * 44;
+      const v = 112 + Math.floor((rand() - 0.5) * 34);
+      cCtx.fillStyle = `rgba(${v}, ${v + 3}, ${v + 6}, 0.16)`;
+      cCtx.beginPath();
+      cCtx.arc(x, y, r, 0, Math.PI * 2);
+      cCtx.fill();
+    }
+    for (let i = 0; i < 2400; i++) {
+      const g = 90 + Math.floor(rand() * 70);
+      cCtx.fillStyle = `rgba(${g}, ${g}, ${g}, 0.18)`;
+      cCtx.fillRect(rand() * size, rand() * size, 2, 2);
+    }
+
+    // 打ちっぱなし型枠の目地ライン（横2×縦4パネル）＋Pコン穴（セパレーター穴）
+    const cols = 2;
+    const rows = 4;
+    const pw = size / cols;
+    const ph = size / rows;
+
+    cCtx.strokeStyle = 'rgba(42, 46, 54, 0.55)';
+    cCtx.lineWidth = 3;
+    bCtx.strokeStyle = 'rgb(50, 50, 50)';
+    bCtx.lineWidth = 4;
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const px = c * pw;
+        const py = r * ph;
+        cCtx.strokeRect(px + 1, py + 1, pw - 2, ph - 2);
+        bCtx.strokeRect(px + 1, py + 1, pw - 2, ph - 2);
+
+        // パネル内のPコン丸穴（3列×2段）
+        for (const hx of [0.16, 0.5, 0.84]) {
+          for (const hy of [0.28, 0.72]) {
+            const cx = px + pw * hx;
+            const cy = py + ph * hy;
+            cCtx.fillStyle = 'rgba(40, 44, 52, 0.72)';
+            cCtx.beginPath();
+            cCtx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+            cCtx.fill();
+            cCtx.fillStyle = 'rgba(195, 202, 210, 0.35)';
+            cCtx.beginPath();
+            cCtx.arc(cx + 1.2, cy + 1.2, 2.2, 0, Math.PI * 2);
+            cCtx.fill();
+
+            bCtx.fillStyle = 'rgb(30, 30, 30)';
+            bCtx.beginPath();
+            bCtx.arc(cx, cy, 5, 0, Math.PI * 2);
+            bCtx.fill();
+          }
+        }
+      }
+    }
+
+    const map = new THREE.CanvasTexture(cCanvas);
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = this.maxAnisotropy;
+
+    const bumpMap = new THREE.CanvasTexture(bCanvas);
+    bumpMap.wrapS = bumpMap.wrapT = THREE.RepeatWrapping;
+    bumpMap.anisotropy = this.maxAnisotropy;
+
+    return { map, bumpMap };
+  }
+
+  _createGymRubberFloorTexture() {
+    const size = 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext('2d');
+
+    ctx.fillStyle = '#1b1e24';
+    ctx.fillRect(0, 0, size, size);
+
+    // タイル目地
+    ctx.strokeStyle = '#111418';
+    ctx.lineWidth = 3;
+    const step = 128;
+    for (let y = 0; y < size; y += step) {
+      for (let x = 0; x < size; x += step) {
+        ctx.strokeRect(x, y, step, step);
+      }
+    }
+
+    // ジム用ラバーマットの白いEPDMゴムチップ点描
+    const rand = this._makeSeededRand(828);
+    for (let i = 0; i < 4200; i++) {
+      const pick = rand();
+      ctx.fillStyle =
+        pick > 0.88 ? 'rgba(203,213,225,0.42)' : pick > 0.5 ? 'rgba(100,116,139,0.34)' : 'rgba(56,189,248,0.22)';
+      ctx.fillRect(rand() * size, rand() * size, 2.5, 2.5);
+    }
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = this.maxAnisotropy;
+    return tex;
+  }
+
+  _createGymMirrorTexture() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+
+    const grad = ctx.createLinearGradient(0, 0, 512, 256);
+    grad.addColorStop(0, '#64748b');
+    grad.addColorStop(0.35, '#94a3b8');
+    grad.addColorStop(0.55, '#cbd5e1');
+    grad.addColorStop(1, '#475569');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 256);
+
+    // 斜めのガラスハイライト反射帯
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+    for (const sx of [60, 140, 310, 390]) {
+      ctx.beginPath();
+      ctx.moveTo(sx, 0);
+      ctx.lineTo(sx + 42, 0);
+      ctx.lineTo(sx - 55, 256);
+      ctx.lineTo(sx - 97, 256);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // ミラーの縦継ぎ目
+    ctx.strokeStyle = 'rgba(30, 41, 59, 0.45)';
+    ctx.lineWidth = 3;
+    for (let x = 128; x < 512; x += 128) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, 256);
+      ctx.stroke();
+    }
 
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
