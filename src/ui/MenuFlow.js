@@ -18,7 +18,7 @@ const ROLES = ['tekong', 'feeder', 'killer'];
 const MAX_STAT_VALUE = 100;
 const INITIAL_BONUS_EXP = 150;
 const DEBUG_UNLOCK_ALL_STAGES = false; // デバッグ用：false で通常の開放判定に戻す
-const DEBUG_UNLOCK_ALL_CHARACTERS = true; // デバッグ用：true で全キャラ解放（false で通常の解放判定に戻す）
+const DEBUG_UNLOCK_ALL_CHARACTERS = false; // デバッグ用：true で全キャラ解放（false で通常の解放判定に戻す）
 
 const ROLE_META = Object.freeze({
   tekong: { label: 'TEKONG', short: 'TK', ja: 'サーバー / 後衛', color: '#E8B931' },
