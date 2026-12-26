@@ -1,5 +1,11 @@
 import { ATTACKS, COURT, NET, PHYSICS, TOSS } from '../config.js';
 
+// import の直後に追加
+const ONLINE_TUNING = Object.freeze({
+  SERVE_SPEED_SCALE: 0.8,        // オンライン時：通常サーブの速度を20%減（滞空時間 = 1 / 0.8 = 1.25倍）
+  FEINT_FLIGHT_TIME_SCALE: 1.2,  // オンライン時：フェイント（サーブ／アタック）の滞空時間を20%増
+});
+
 function clamp(v, min, max) {
   return Math.max(min, Math.min(max, v));
 }
@@ -229,6 +235,7 @@ export function createServeTrajectory(origin, options = {}) {
     timingQuality = 0.85,
     targetSide = 'opponent',
     serverStats = null,
+    isOnline = false, // ★追加
   } = options;
 
   const sideSign = targetSide === 'opponent' ? -1 : 1;
@@ -240,8 +247,6 @@ export function createServeTrajectory(origin, options = {}) {
   const clampedPower = clamp(powerRatio, 0.45, 1);
   const clampedTiming = clamp(timingQuality, 0.45, 1.0);
 
-  // ▼ 下フリック：フェイント（ドロップ）サーブ
-  // ▼ 下フリック：フェイント（ドロップ）サーブ
   // ▼ 下フリック：フェイント（ドロップ）サーブ
   if (options.isFeint) {
     const dropStrength = clamp(powerRatio, 0, 1); // 下に引くほどネット際へ短く落とす
@@ -274,7 +279,11 @@ export function createServeTrajectory(origin, options = {}) {
     const calcFlightTime = Math.sqrt(
       (2 * riseNeeded) / Math.max(0.1, PHYSICS.GRAVITY * alpha * oneMinusAlpha)
     );
-    const flightTime = clamp(calcFlightTime, 0.75, 1.72);
+    let flightTime = clamp(calcFlightTime, 0.75, 1.72);
+
+    if (isOnline) {
+      flightTime *= ONLINE_TUNING.FEINT_FLIGHT_TIME_SCALE; // ★フェイントサーブ滞空時間 +20%
+    }
 
     return createTrajectory(origin, { x: targetX, y: 0, z: targetZ }, flightTime, {
       shotType: 'FEINT_SERVE',
@@ -305,9 +314,19 @@ export function createServeTrajectory(origin, options = {}) {
 
   // 変化量（ドライブ急降下＋横カーブ）
   const breakIntensity = clamp((serveSkill - 0.42) / 0.58, 0, 1) * (0.65 + clampedTiming * 0.35);
-  const extraGravity = breakIntensity * (2.2 + clampedPower * 3.0);
+  let extraGravity = breakIntensity * (2.2 + clampedPower * 3.0);
   const curveDir = Math.abs(clampedAim) > 0.15 ? Math.sign(clampedAim) : Math.random() < 0.5 ? 1 : -1;
-  const curveAccelX = curveDir * breakIntensity * (1.45 + clampedPower * 2.2);
+  let curveAccelX = curveDir * breakIntensity * (1.45 + clampedPower * 2.2);
+
+  // ★オンライン時：球速を20%落としつつ、重力とカーブも連動させて低い弾道を維持
+  if (isOnline) {
+    const s = ONLINE_TUNING.SERVE_SPEED_SCALE;
+    const s2 = s * s;
+    flightTime /= s;
+    const scaledGravity = (PHYSICS.GRAVITY + extraGravity) * s2;
+    extraGravity = scaledGravity - PHYSICS.GRAVITY;
+    curveAccelX *= s2;
+  }
 
   return createTrajectory(origin, { x: targetX, y: 0, z: targetZ }, flightTime, {
     shotType: 'HORSE_SERVE',
@@ -331,6 +350,7 @@ export function createAttackTrajectory(attackType, origin, options = {}) {
     timingQuality = 0.85,
     targetSide = 'opponent',
     attackerStats = null,
+    isOnline = false, // ★追加
   } = options;
   const sideSign = targetSide === 'opponent' ? -1 : 1;
 
@@ -407,6 +427,10 @@ export function createAttackTrajectory(attackType, origin, options = {}) {
   }
 
   flightTime = clamp(flightTime, 0.32, 1.4);
+
+  if (isFeintAttack && isOnline) {
+    flightTime *= ONLINE_TUNING.FEINT_FLIGHT_TIME_SCALE; // ★フェイントアタック滞空時間 +20%
+  }
 
   let traj = createTrajectory(strikeOrigin, { x: targetX, y: 0, z: targetZ }, flightTime, {
     shotType: shotLabel,

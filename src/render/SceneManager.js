@@ -391,6 +391,30 @@ export class SceneManager {
   }
 
   render() {
+    // ▼ 一時的な原因特定用（確認後に削除）
+    if (!this._nanChecked) {
+      this.scene.traverse((obj) => {
+        const geo = obj.geometry;
+        if (!geo || geo.type !== 'PlaneGeometry') return;
+        const arr = geo.attributes.position?.array;
+        if (!arr) return;
+        for (let i = 0; i < arr.length; i++) {
+          if (Number.isNaN(arr[i])) {
+            this._nanChecked = true;
+            console.error('NaN PlaneGeometry FOUND:', {
+              name: obj.name,
+              parentName: obj.parent?.name,
+              params: geo.parameters,
+              position: obj.position,
+              color: obj.material?.color?.getHexString?.(),
+              obj,
+              parent: obj.parent,
+            });
+            break;
+          }
+        }
+      });
+    }
     const hasShake = this._shakeOffset.lengthSq() > 1e-8;
     if (hasShake) {
       this.camera.position.add(this._shakeOffset);

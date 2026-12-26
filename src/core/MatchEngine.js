@@ -83,6 +83,9 @@ export class MatchEngine {
   constructor(options = {}) {
     this.onEvent = options.onEvent || null;
     this.initialServingTeam = options.initialServingTeam || 'player';
+    // オンライン同期ロール: 'local' (オフライン) | 'host' (権威サーバー役) | 'guest' (同期クライアント役)
+    this.networkRole = options.networkRole || 'local';
+
     this.rules = {
       pointsToWin: MATCH_RULES.POINTS_TO_WIN_SET,
       deuceStart: MATCH_RULES.DEUCE_START,
@@ -114,6 +117,7 @@ export class MatchEngine {
     this.lastShotTag = 'POINT';
     this.isServeBallInFlight = false;
 
+    this.trajId = 0;
     this.trajectory = null;
     this.elapsed = 0;
     this.netEvaluated = false;
@@ -136,6 +140,36 @@ export class MatchEngine {
 
   static opposite(team) {
     return team === 'player' ? 'opponent' : 'player';
+  }
+
+  /**
+   * オンライン同期ロールを切替
+   * @param {'local' | 'host' | 'guest'} role
+   */
+  setNetworkRole(role) {
+    if (role === 'host' || role === 'guest' || role === 'local') {
+      this.networkRole = role;
+    } else {
+      this.networkRole = 'local';
+    }
+  }
+
+  get isGuestSynced() {
+    return this.networkRole === 'guest';
+  }
+
+  get isGuestSynced() {
+    return this.networkRole === 'guest';
+  }
+
+  get isOnline() {
+    return this.networkRole !== 'local';
+  }
+
+  _setTrajectory(traj) {
+    this.trajectory = traj || null;
+    this.trajId += 1;
+    this.elapsed = 0;
   }
 
   getServeFormation(team) {
@@ -181,6 +215,8 @@ export class MatchEngine {
       state: this.state,
       stateTimer: this.stateTimer,
       currentSet: this.currentSet,
+      setStartingServer: this.setStartingServer,
+      rules: { ...this.rules },
       scores: { ...this.scores },
       sets: { ...this.sets },
       setHistory: this.setHistory.map((s) => ({ ...s })),
@@ -190,9 +226,12 @@ export class MatchEngine {
       matchWinner: this.matchWinner,
       rallyId: this.rallyId,
       rallyTouchTeam: this.rallyTouchTeam,
+      trajId: this.trajId,
       elapsed: this.elapsed,
+      netEvaluated: this.netEvaluated,
       touchCount: this.touchCount,
       lastTouchTeam: this.lastTouchTeam,
+      lastShotTag: this.lastShotTag,
       isServeBallInFlight: this.isServeBallInFlight,
       trajectory: this.trajectory,
       ball,
@@ -209,8 +248,170 @@ export class MatchEngine {
     };
   }
 
+  /**
+   * オンライン同期用：Host -> Guest へ送るスナップショットをシリアライズ用にエクスポート
+   * @param {{ includeTrajectory?: boolean }} [options={}]
+   */
+  exportNetSnapshot({ includeTrajectory = true } = {}) {
+    return {
+      state: this.state,
+      stateTimer: Number(this.stateTimer.toFixed(3)),
+      currentSet: this.currentSet,
+      setStartingServer: this.setStartingServer,
+      rules: { ...this.rules },
+      scores: { ...this.scores },
+      sets: { ...this.sets },
+      setHistory: this.setHistory.map((s) => ({ ...s })),
+      servingTeam: this.servingTeam,
+      matchWinner: this.matchWinner,
+      rallyId: this.rallyId,
+      rallyTouchTeam: this.rallyTouchTeam,
+      touchCount: this.touchCount,
+      lastTouchTeam: this.lastTouchTeam,
+      lastShotTag: this.lastShotTag,
+      isServeBallInFlight: this.isServeBallInFlight,
+      trajId: this.trajId,
+      elapsed: Number(this.elapsed.toFixed(4)),
+      netEvaluated: this.netEvaluated,
+      trajectory: includeTrajectory ? this.trajectory : undefined,
+      tossTarget: this.tossTarget ? { ...this.tossTarget } : null,
+      pendingJump: this.pendingJump ? { ...this.pendingJump } : null,
+      pendingAttack: this.pendingAttack ? { ...this.pendingAttack } : null,
+      pendingServe: this.pendingServe ? { ...this.pendingServe } : null,
+      lastPointInfo: this.lastPointInfo ? { ...this.lastPointInfo } : null,
+      stats: {
+        player: { ...this.stats.player },
+        opponent: { ...this.stats.opponent },
+      },
+    };
+  }
+
+  /**
+   * オンライン同期用：Guest 側で Host からのスナップショットを反映
+   * @param {object} netSnap
+   * @param {{ snapElapsed?: boolean }} [options={}]
+   */
+  applyNetSnapshot(netSnap, { snapElapsed = false } = {}) {
+    if (!netSnap) return;
+
+    const prevTrajId = this.trajId;
+    const prevRallyId = this.rallyId;
+
+    if (netSnap.state) this.state = netSnap.state;
+    if (typeof netSnap.stateTimer === 'number') this.stateTimer = netSnap.stateTimer;
+    if (typeof netSnap.currentSet === 'number') this.currentSet = netSnap.currentSet;
+    if (netSnap.setStartingServer) this.setStartingServer = netSnap.setStartingServer;
+    if (netSnap.rules) this.rules = { ...this.rules, ...netSnap.rules };
+    if (netSnap.scores) this.scores = { ...netSnap.scores };
+    if (netSnap.sets) this.sets = { ...netSnap.sets };
+    if (Array.isArray(netSnap.setHistory)) {
+      this.setHistory = netSnap.setHistory.map((s) => ({ ...s }));
+    }
+    if (netSnap.servingTeam) this.servingTeam = netSnap.servingTeam;
+    if ('matchWinner' in netSnap) this.matchWinner = netSnap.matchWinner;
+    if (typeof netSnap.rallyId === 'number') this.rallyId = netSnap.rallyId;
+    if ('rallyTouchTeam' in netSnap) this.rallyTouchTeam = netSnap.rallyTouchTeam;
+    if (typeof netSnap.touchCount === 'number') this.touchCount = netSnap.touchCount;
+    if ('lastTouchTeam' in netSnap) this.lastTouchTeam = netSnap.lastTouchTeam;
+    if (netSnap.lastShotTag) this.lastShotTag = netSnap.lastShotTag;
+    if (typeof netSnap.isServeBallInFlight === 'boolean') {
+      this.isServeBallInFlight = netSnap.isServeBallInFlight;
+    }
+    if (typeof netSnap.netEvaluated === 'boolean') {
+      this.netEvaluated = netSnap.netEvaluated;
+    }
+
+    if (typeof netSnap.trajId === 'number') {
+      this.trajId = netSnap.trajId;
+    }
+    if (netSnap.trajectory !== undefined) {
+      this.trajectory = netSnap.trajectory;
+    }
+
+    if (typeof netSnap.elapsed === 'number') {
+      const sameFlight =
+        !snapElapsed &&
+        prevTrajId === this.trajId &&
+        prevRallyId === this.rallyId &&
+        this.trajectory;
+      const drift = Math.abs(this.elapsed - netSnap.elapsed);
+      if (sameFlight && drift < 0.05) {
+        // 小さなジッターは滑らかに吸収してボールのガタつきを抑える
+        this.elapsed = this.elapsed * 0.7 + netSnap.elapsed * 0.3;
+      } else {
+        this.elapsed = netSnap.elapsed;
+      }
+    }
+
+    if ('tossTarget' in netSnap) {
+      this.tossTarget = netSnap.tossTarget ? { ...netSnap.tossTarget } : null;
+    }
+    if ('pendingJump' in netSnap) {
+      this.pendingJump = netSnap.pendingJump ? { ...netSnap.pendingJump } : null;
+    }
+    if ('pendingAttack' in netSnap) {
+      this.pendingAttack = netSnap.pendingAttack ? { ...netSnap.pendingAttack } : null;
+    }
+    if ('pendingServe' in netSnap) {
+      this.pendingServe = netSnap.pendingServe ? { ...netSnap.pendingServe } : null;
+    }
+    if ('lastPointInfo' in netSnap) {
+      this.lastPointInfo = netSnap.lastPointInfo ? { ...netSnap.lastPointInfo } : null;
+    }
+    if (netSnap.stats?.player && netSnap.stats?.opponent) {
+      this.stats = {
+        player: { ...netSnap.stats.player },
+        opponent: { ...netSnap.stats.opponent },
+      };
+    }
+  }
+
+  /**
+   * オンライン同期用：Guest 側で Host の信頼イベントを受信し、内部状態同期とローカル演出イベント発火を行う
+   * @param {object} ev
+   */
+  applyRemoteEvent(ev) {
+    if (!ev || !ev.type) return;
+
+    if (ev.snapshot) {
+      this.applyNetSnapshot(ev.snapshot, { snapElapsed: true });
+    } else {
+      // snapshot を持たない軽量イベントに対する最低限のローカル状態反映
+      if (ev.type === 'SERVE_TOSS_LAUNCHED' && ev.trajectory) {
+        this.state = MATCH_STATES.SERVE_TOSS;
+        this.stateTimer = 0;
+        this._setTrajectory(ev.trajectory);
+        this.netEvaluated = false;
+      } else if (ev.type === 'NET_HIT' && ev.netType === 'net_cord' && ev.trajectory) {
+        this._setTrajectory(ev.trajectory);
+        this.netEvaluated = true;
+      } else if (ev.type === 'ATTACK_JUMP_ENDED' || ev.type === 'ATTACK_WHIFFED') {
+        this.pendingJump = null;
+      }
+    }
+
+    this._emit({
+      ...ev,
+      isRemote: true,
+      snapshot: this.getSnapshot(),
+    });
+  }
+
   dispatchAction(command, actors = null) {
     if (!command || !command.type) return false;
+
+    // Guest 同期モード時はローカルで試合ロジックを直接進めない（Host 権威へ集約）
+    if (this.networkRole === 'guest') {
+      if (command.type === 'SWITCH_ROLE') {
+        this._emit({
+          type: 'ROLE_SWITCHED',
+          team: command.team || 'opponent',
+          role: command.role || null,
+        });
+        return true;
+      }
+      return false;
+    }
 
     this.commandLog.push({
       rallyId: this.rallyId,
@@ -269,6 +470,30 @@ export class MatchEngine {
   update(dt, actors) {
     if (dt <= 0) return;
 
+    // Guest 同期モード：ローカルで勝敗・衝突・状態遷移を判定せず、描画用の弾道経過時間のみ補間する
+    if (this.networkRole === 'guest') {
+      if (this.state === MATCH_STATES.SERVE_TOSS || this.state === MATCH_STATES.RALLY) {
+        if (this.trajectory) {
+          const maxFlight = Math.max(0, this.trajectory.flightTime || 0);
+          this.elapsed = Math.min(this.elapsed + dt, maxFlight);
+        }
+        if (this.pendingJump) {
+          this.pendingJump.elapsed = Math.min(
+            this.pendingJump.elapsed + dt,
+            this.pendingJump.duration
+          );
+        }
+      } else if (
+        this.state === MATCH_STATES.POINT_SCORED ||
+        this.state === MATCH_STATES.SET_END
+      ) {
+        this.stateTimer = Math.max(0, this.stateTimer - dt);
+      } else {
+        this.stateTimer += dt;
+      }
+      return;
+    }
+
     if (this.state === MATCH_STATES.POINT_SCORED) {
       this.stateTimer -= dt;
       if (this.stateTimer <= 0) {
@@ -325,7 +550,6 @@ export class MatchEngine {
       return;
     }
 
-    // ラリー中
     // ラリー中
     if (this.state === MATCH_STATES.RALLY) {
       if (!this.trajectory) return;
@@ -399,16 +623,18 @@ export class MatchEngine {
               y: 0,
               z: defenderSideSign * 1.45,
             };
-            this.trajectory = createTrajectory(cordOrigin, cordTarget, 0.92, {
-              shotType: 'NET_CORD',
-            });
-            this.elapsed = 0;
+            this._setTrajectory(
+              createTrajectory(cordOrigin, cordTarget, 0.92, {
+                shotType: 'NET_CORD',
+              })
+            );
             this.netEvaluated = true;
             this._emit({
               type: 'NET_HIT',
               netType: 'net_cord',
               position: cordOrigin,
               trajectory: this.trajectory,
+              snapshot: this.getSnapshot(),
             });
             return;
           }
@@ -429,7 +655,7 @@ export class MatchEngine {
         if (blocker) {
           const blockerForEval = {
             ...blocker,
-            x: this._getBlockJudgeX(blocker, defendingTeam), // ← 追加
+            x: this._getBlockJudgeX(blocker, defendingTeam),
             stats: normalize4Stats(blocker.stats),
           };
           const blockResult = evaluateBlockCollision(this.trajectory, blockerForEval, attackerStats);
@@ -441,8 +667,7 @@ export class MatchEngine {
               y: Math.max(NET.HEIGHT + 0.08, net.yAtNet),
               z: 0,
             };
-            this.trajectory = blockResult.reboundTrajectory;
-            this.elapsed = 0;
+            this._setTrajectory(blockResult.reboundTrajectory);
             this.netEvaluated = true;
             this.isServeBallInFlight = false;
             this.pendingJump = null;
@@ -538,8 +763,7 @@ export class MatchEngine {
     }
     this.state = MATCH_STATES.SERVE_WAIT;
     this.stateTimer = 0;
-    this.trajectory = null;
-    this.elapsed = 0;
+    this._setTrajectory(null);
     this.netEvaluated = false;
     this.tossTarget = null;
     this.pendingJump = null;
@@ -598,10 +822,11 @@ export class MatchEngine {
       z: origin.z + vRef.vz * floorFlightTime,
     };
 
-    this.trajectory = createTrajectory(origin, floorTarget, floorFlightTime, {
-      shotType: 'SERVE_TOSS',
-    });
-    this.elapsed = 0;
+    this._setTrajectory(
+      createTrajectory(origin, floorTarget, floorFlightTime, {
+        shotType: 'SERVE_TOSS',
+      })
+    );
     this.netEvaluated = false;
     this.serveTossTarget = hitPoint;
     this.queuedServeKick = null;
@@ -615,6 +840,7 @@ export class MatchEngine {
       origin,
       hitPoint,
       trajectory: this.trajectory,
+      snapshot: this.getSnapshot(),
     });
     return true;
   }
@@ -629,7 +855,7 @@ export class MatchEngine {
       team: this.servingTeam,
       aimX: command.aimX ?? 0,
       powerRatio: command.powerRatio ?? 0.85,
-      isFeint: Boolean(command.isFeint), // ← ここを追加
+      isFeint: Boolean(command.isFeint),
       fromSwipe: Boolean(command.fromSwipe),
     };
 
@@ -694,8 +920,8 @@ export class MatchEngine {
     const timingGrade = command.timingGrade || 'GOOD';
     // フェイント時は 0〜1 のまま渡す（通常サーブのみ下限 0.45）
     const powerRatio = command.isFeint
-  ? Math.max(0, Math.min(1, command.powerRatio ?? 0.5))
-  : Math.max(0.45, Math.min(1, command.powerRatio ?? timingQuality));
+      ? Math.max(0, Math.min(1, command.powerRatio ?? 0.5))
+      : Math.max(0.45, Math.min(1, command.powerRatio ?? timingQuality));
 
     const origin = {
       x: sample.x,
@@ -709,13 +935,13 @@ export class MatchEngine {
       timingQuality,
       targetSide: targetTeam,
       serverStats: tekongStats,
-      isFeint: Boolean(command.isFeint), // ← ここを追加
+      isFeint: Boolean(command.isFeint),
+      isOnline: this.isOnline, // ★追加
     });
 
     this.state = MATCH_STATES.RALLY;
     this.stateTimer = 0;
-    this.trajectory = traj;
-    this.elapsed = 0;
+    this._setTrajectory(traj);
     this.netEvaluated = false;
     this.lastTouchTeam = team;
     this.rallyTouchTeam = targetTeam;
@@ -798,8 +1024,7 @@ export class MatchEngine {
     const traj = createTrajectory(origin, receiveTarget, flightTime, { shotType: 'RECEIVE' });
     const wasServeReceive = this.isServeBallInFlight;
 
-    this.trajectory = traj;
-    this.elapsed = 0;
+    this._setTrajectory(traj);
     this.netEvaluated = false;
     this.lastTouchTeam = team;
     this.rallyTouchTeam = team;
@@ -855,11 +1080,11 @@ export class MatchEngine {
     };
 
     // ボールが足元（0.32m〜0.88m）から蹴り上がるように補正
-const origin = {
-  x: sample.x,
-  y: Math.max(0.32, Math.min(sample.y, 0.88)),
-  z: sample.z,
-};
+    const origin = {
+      x: sample.x,
+      y: Math.max(0.32, Math.min(sample.y, 0.88)),
+      z: sample.z,
+    };
 
     const feederRole = command.role || 'feeder';
     const feederStats = normalize4Stats(actors?.[team]?.[feederRole]?.stats);
@@ -870,8 +1095,7 @@ const origin = {
       sign
     );
 
-    this.trajectory = traj;
-    this.elapsed = 0;
+    this._setTrajectory(traj);
     this.netEvaluated = false;
     this.lastTouchTeam = team;
     this.rallyTouchTeam = team;
@@ -928,12 +1152,7 @@ const origin = {
     return true;
   }
 
-  /**
-   * 3タッチ目・アタック発動（SCISSORS / ROLLING）
-   * - requireJump: true（プレイヤー操作）のときは、ジャンプ中のみ発動可能
-   * - ジャンプ中発動は予備動作を短縮し、頂点タイミング一致度で timingQuality を算出
-   */
- _computeJumpReachHeight(jumpState, stats) {
+  _computeJumpReachHeight(jumpState, stats) {
     if (!jumpState) return 1.35;
     const progress = Math.max(0, Math.min(1, jumpState.elapsed / Math.max(jumpState.duration, 0.1)));
     const arc = Math.pow(Math.sin(progress * Math.PI), 0.78);
@@ -1107,6 +1326,7 @@ const origin = {
       timingQuality: pending.timingQuality ?? 0.85,
       targetSide,
       attackerStats: killerStats,
+      isOnline: this.isOnline, // ★追加
     });
 
     if (pending.intentionalOutBias !== 0) {
@@ -1123,8 +1343,7 @@ const origin = {
       });
     }
 
-    this.trajectory = traj;
-    this.elapsed = 0;
+    this._setTrajectory(traj);
     this.netEvaluated = false;
     this.lastTouchTeam = team;
     this.rallyTouchTeam = targetSide;
@@ -1185,7 +1404,7 @@ const origin = {
       const a = teamActors[role];
       if (!a) continue;
       if (Math.abs(a.z) >= PHYSICS.BLOCK_ZONE_Z) continue;
-      const judgeX = this._getBlockJudgeX(a, defendingTeam); // ← 変更
+      const judgeX = this._getBlockJudgeX(a, defendingTeam);
       const dx = Math.abs(judgeX - xAtNet);
       const jumpBonus = a.isJumping ? -0.45 : 0;
       const score = dx + jumpBonus;

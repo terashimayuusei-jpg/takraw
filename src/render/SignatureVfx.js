@@ -924,7 +924,7 @@ export class SignatureVfx {
     for (let i = 0; i < pPos.count; i++) {
       const x = pPos.getX(i);
       const y = pPos.getY(i);
-      const v = (y + 0.13) / 0.26; // 0(根元) -> 1(先端)
+      const v = THREE.MathUtils.clamp((y + 0.13) / 0.26, 0, 1); // ★ 0〜1 にクランプ
       const u = x / 0.0725;        // -1 .. 1
       const widthProfile = Math.sin(Math.pow(v, 0.72) * Math.PI * 0.96);
       const shapedX = x * (0.2 + widthProfile * 1.12);
@@ -941,7 +941,7 @@ export class SignatureVfx {
     for (let i = 0; i < lPos.count; i++) {
       const x = lPos.getX(i);
       const y = lPos.getY(i);
-      const v = (y + 0.23) / 0.46;
+      const v = THREE.MathUtils.clamp((y + 0.23) / 0.46, 0, 1); // ★ 0〜1 にクランプ（NaN解消）
       const u = Math.abs(x) / 0.1;
       const profile = Math.sin(Math.pow(v, 0.75) * Math.PI);
       const shapedX = x * (0.14 + profile * 1.05);

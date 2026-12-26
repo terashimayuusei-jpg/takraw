@@ -6,15 +6,23 @@ import { Athlete } from './Athlete.js';
  * チーム3人（tekong, feeder, killer）の管理・自動操作切替・陣形AI・足元マーカー
  *
  * 配置基準（自陣からネットを向いた視点）:
- *  - tekong : サーバー / 中央後方 (0, +4.25)
- *  - feeder : トサー / 左前寄り (-1.45, +2.25)
- *  - killer : アタッカー / 右前寄り (+1.65, +2.45)
+ *  - tekong : サーバー / 中央後方 (0, +4.25 * sign)
+ *  - feeder : トサー / 左前寄り (-1.45 * sign, +2.25 * sign)
+ *  - killer : アタッカー / 右前寄り (+1.65 * sign, +2.45 * sign)
  */
 export class TeamController {
-  constructor(scene, teamSide = 'player') {
+  /**
+   * @param {THREE.Scene} scene
+   * @param {'player' | 'opponent'} [teamSide='player']
+   * @param {object} [options={}]
+   * @param {{ tekong: Athlete, feeder: Athlete, killer: Athlete } | null} [options.athletes=null] - 既存Athlete群をラップする場合に指定
+   * @param {boolean} [options.showMarker=true] - 足元操作マーカーを表示するか
+   */
+  constructor(scene, teamSide = 'player', options = {}) {
     this.scene = scene;
     this.teamSide = teamSide;
     this.sign = teamSide === 'player' ? 1 : -1;
+    this.showMarker = options.showMarker !== false;
 
     this.athletes = {};
     this.athleteList = [];
@@ -23,8 +31,18 @@ export class TeamController {
     this._switchPulseTimer = 0;
     this._markerElapsed = 0;
 
-    this._buildTeam();
+    if (options.athletes && options.athletes.tekong && options.athletes.feeder && options.athletes.killer) {
+      for (const role of ['tekong', 'feeder', 'killer']) {
+        const athlete = options.athletes[role];
+        this.athletes[role] = athlete;
+        this.athleteList.push(athlete);
+      }
+    } else {
+      this._buildTeam();
+    }
+
     this._buildActiveMarker();
+    this.setMarkerVisible(this.showMarker);
     this._syncActiveMarker(0);
   }
 
@@ -154,6 +172,17 @@ export class TeamController {
     this.scene.add(this.markerGroup);
   }
 
+  /**
+   * 足元操作マーカーの表示切替（オンライン時に相手チーム側を隠す用途）
+   * @param {boolean} visible
+   */
+  setMarkerVisible(visible) {
+    this.showMarker = Boolean(visible);
+    if (this.markerGroup) {
+      this.markerGroup.visible = this.showMarker;
+    }
+  }
+
   getActiveAthlete() {
     return this.athletes[this.activeRole];
   }
@@ -215,13 +244,29 @@ export class TeamController {
     return this.getActiveAthlete();
   }
 
-  update(dt, playerMoveVec, context) {
+  /**
+   * チーム3選手の移動・陣形AI更新
+   * @param {number} dt
+   * @param {{ x: number, z: number, magnitude: number }} playerMoveVec
+   * @param {object} context
+   */
+  update(dt, playerMoveVec, context = {}) {
     const active = this.getActiveAthlete();
     const lookPoint = context.ballPos
       ? { x: context.ballPos.x, z: context.ballPos.z }
       : { x: 0, z: 0 };
 
-    active.updateByPlayerInput(playerMoveVec, dt, lookPoint);
+    // 画面基準のスティック入力が渡された場合、陣営の向き（sign）でワールド座標へ変換
+    const worldMoveVec =
+      context.isScreenSpaceInput && this.sign < 0 && playerMoveVec
+        ? {
+            x: -playerMoveVec.x,
+            z: -playerMoveVec.z,
+            magnitude: playerMoveVec.magnitude,
+          }
+        : playerMoveVec;
+
+    active.updateByPlayerInput(worldMoveVec, dt, lookPoint);
 
     for (const athlete of this.athleteList) {
       if (athlete === active) continue;
@@ -243,6 +288,97 @@ export class TeamController {
 
       const speedScale = context.phase === 'to_feeder' && athlete.role === 'killer' ? 0.9 : 0.8;
       athlete.updateTowardsTarget(aiGoal.x, aiGoal.z, dt, speedScale, lookPoint);
+    }
+
+    this._syncActiveMarker(dt);
+  }
+
+  /**
+   * オンライン同期用：Host 側から3選手の現在状態を軽量エクスポート
+   */
+  exportNetState() {
+    const athletes = {};
+    for (const role of ['tekong', 'feeder', 'killer']) {
+      const a = this.athletes[role];
+      if (!a) continue;
+      athletes[role] = {
+        x: Number(a.position.x.toFixed(3)),
+        z: Number(a.position.z.toFixed(3)),
+        vx: Number((a.velocity?.x || 0).toFixed(2)),
+        vz: Number((a.velocity?.z || 0).toFixed(2)),
+        yaw: Number((a.yaw || 0).toFixed(3)),
+        crouch: Boolean(a.serveReceiveCrouch),
+      };
+    }
+    return {
+      activeRole: this.activeRole,
+      athletes,
+    };
+  }
+
+  /**
+   * オンライン同期用：Guest 側で Host の状態スナップショットを滑らかに補間反映
+   * @param {object} netState
+   * @param {number} dt
+   * @param {{ snap?: boolean, lookPoint?: { x: number, z: number } | null }} [options={}]
+   */
+  applyNetState(netState, dt, { snap = false, lookPoint = null } = {}) {
+    if (!netState) return;
+
+    if (netState.activeRole && this.athletes[netState.activeRole]) {
+      this.setActiveRole(netState.activeRole);
+    }
+
+    const lerpAlpha = snap ? 1 : 1 - Math.exp(-18 * Math.max(dt, 0.001));
+
+    for (const role of ['tekong', 'feeder', 'killer']) {
+      const a = this.athletes[role];
+      const st = netState.athletes?.[role];
+      if (!a || !st) continue;
+
+      a.serveReceiveCrouch = Boolean(st.crouch);
+
+      const dx = st.x - a.position.x;
+      const dz = st.z - a.position.z;
+      const distSq = dx * dx + dz * dz;
+
+      // 大きなワープ（サーブ配置リセット等）または snap 指定時は即座に合わせる
+      if (snap || distSq > 4.0) {
+        a.setPosition(st.x, st.z);
+        a.velocity.set(st.vx || 0, 0, st.vz || 0);
+        a.yaw = st.yaw ?? a.yaw;
+        a._syncTransform?.();
+        continue;
+      }
+
+      // 移動アニメーションを自然に出しつつ目標位置へ滑らかに追従
+      const nextX = a.position.x + dx * lerpAlpha;
+      const nextZ = a.position.z + dz * lerpAlpha;
+      a.velocity.set(st.vx || 0, 0, st.vz || 0);
+      a.position.x = nextX;
+      a.position.z = nextZ;
+
+      if (typeof st.yaw === 'number') {
+        let diff = st.yaw - a.yaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        a.yaw += diff * lerpAlpha;
+      }
+
+      // Athlete 内部のアクション・歩行・着地アニメーションを駆動
+      if (typeof a.updateVisualOnly === 'function') {
+        a.updateVisualOnly(dt, lookPoint);
+      } else {
+        const speedMag = Math.hypot(st.vx || 0, st.vz || 0);
+        if (speedMag > 0.15) {
+          a.updateTowardsTarget(st.x, st.z, dt, 1.0, lookPoint || { x: st.x, z: st.z });
+          a.position.x = nextX;
+          a.position.z = nextZ;
+          a._syncTransform?.();
+        } else {
+          a.updateTowardsTarget(a.position.x, a.position.z, dt, 0.2, lookPoint || { x: 0, z: 0 });
+        }
+      }
     }
 
     this._syncActiveMarker(dt);
@@ -328,7 +464,8 @@ export class TeamController {
     if (context.phase === 'to_killer') {
       const tx = context.tossTarget ? context.tossTarget.x : 0;
       if (role === 'feeder') {
-        const coverSide = tx >= 0 ? -1.55 : 1.45;
+        // 自陣視点でトス位置と反対側へカバー（s=+1なら tx>=0 -> -1.55 / +1.45 で従来と完全同一）
+        const coverSide = tx * s >= 0 ? -s * 1.55 : s * 1.45;
         return {
           x: coverSide,
           z: s * 3.15,
@@ -369,6 +506,12 @@ export class TeamController {
   }
 
   _syncActiveMarker(dt) {
+    if (!this.showMarker) {
+      this.markerGroup.visible = false;
+      return;
+    }
+    this.markerGroup.visible = true;
+
     this._markerElapsed += dt;
     const active = this.getActiveAthlete();
 

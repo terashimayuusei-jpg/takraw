@@ -18,6 +18,31 @@ const RESET_CODE_TTL_MINUTES = 15;
 const RESET_COOLDOWN_SECONDS = 60;
 const MAX_RESET_ATTEMPTS = 5;
 const MAX_SAVE_BYTES = 100_000;
+const P2P_ROOM_TTL_MINUTES = 10;
+const MAX_P2P_PAYLOAD_BYTES = 64_000;
+const P2P_CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // 紛らわしい 0/O/1/I を除外
+
+function normalizeRoomCode(value: unknown): string {
+  return String(value ?? '')
+    .trim()
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .toUpperCase();
+}
+
+function generateRoomCode(length = 6): string {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += P2P_CODE_CHARS[bytes[i] % P2P_CODE_CHARS.length];
+  }
+  return out;
+}
+
+function validateJsonBytes(value: unknown, maxBytes = MAX_P2P_PAYLOAD_BYTES): boolean {
+  if (value === null || value === undefined) return true;
+  return encoder.encode(JSON.stringify(value)).byteLength <= maxBytes;
+}
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -750,6 +775,229 @@ Deno.serve(async (req: Request) => {
         me,
         updatedAt: new Date().toISOString(),
       });
+    }
+
+    // =========================================================
+    // P2P シグナリング用エンドポイント (/p2p/rooms/*)
+    // =========================================================
+
+    // POST /p2p/rooms（ホストによる部屋作成・Offer登録）
+    if (req.method === 'POST' && path === '/p2p/rooms') {
+      const body = await readJsonBody(req);
+      if (!body) return jsonResponse(req, 400, { error: 'リクエスト形式が不正です。' });
+
+      const offer = body.offer ?? body.offerSdp ?? null;
+      const hostProfile = body.hostProfile ?? body.profile ?? null;
+      const ruleMode = body.ruleMode === 'flat' ? 'flat' : 'training';
+
+      if (!offer) {
+        return jsonResponse(req, 400, { error: '接続情報（Offer）が不足しています。' });
+      }
+      if (!validateJsonBytes(offer) || !validateJsonBytes(hostProfile)) {
+        return jsonResponse(req, 400, { error: '送信データサイズが上限を超えています。' });
+      }
+
+      const nowIso = new Date().toISOString();
+      const expiresAt = new Date(Date.now() + P2P_ROOM_TTL_MINUTES * 60_000).toISOString();
+
+      // 期限切れの部屋を掃除
+      await supabase.from('p2p_rooms').delete().lte('expires_at', nowIso);
+
+      let code = normalizeRoomCode(body.code ?? body.roomCode);
+      if (code) {
+        if (code.length < 2 || code.length > 24) {
+          return jsonResponse(req, 400, { error: '合言葉は2〜24文字で入力してください。' });
+        }
+      } else {
+        // 未指定時は衝突しないランダム合言葉を生成
+        for (let i = 0; i < 5; i++) {
+          const candidate = generateRoomCode(6);
+          const { data: exists } = await supabase
+            .from('p2p_rooms')
+            .select('code')
+            .eq('code', candidate)
+            .maybeSingle();
+          if (!exists) {
+            code = candidate;
+            break;
+          }
+        }
+        if (!code) {
+          return jsonResponse(req, 500, { error: '合言葉の生成に失敗しました。再度お試しください。' });
+        }
+      }
+
+      const hostSecret = randomHex(24);
+      const hostSecretHash = await sha256Hex(hostSecret);
+
+      const { error: insertErr } = await supabase.from('p2p_rooms').insert({
+        code,
+        host_secret_hash: hostSecretHash,
+        rule_mode: ruleMode,
+        offer,
+        host_profile: hostProfile,
+        status: 'waiting',
+        created_at: nowIso,
+        updated_at: nowIso,
+        expires_at: expiresAt,
+      });
+
+      if (insertErr) {
+        if (insertErr.code === '23505') {
+          return jsonResponse(req, 409, {
+            error: 'この合言葉は現在使用中です。別の合言葉をお試しください。',
+          });
+        }
+        throw new Error(insertErr.message);
+      }
+
+      return jsonResponse(req, 201, {
+        ok: true,
+        code,
+        hostSecret,
+        ruleMode,
+        expiresAt,
+      });
+    }
+
+    // GET /p2p/rooms/offer?code=...（ゲストによるOffer取得）
+    if (req.method === 'GET' && path === '/p2p/rooms/offer') {
+      const code = normalizeRoomCode(url.searchParams.get('code'));
+      if (!code) {
+        return jsonResponse(req, 400, { error: '合言葉を入力してください。' });
+      }
+
+      const { data: room, error } = await supabase
+        .from('p2p_rooms')
+        .select('code, rule_mode, offer, host_profile, status, expires_at')
+        .eq('code', code)
+        .maybeSingle();
+
+      if (error) throw new Error(error.message);
+      if (!room || new Date(room.expires_at).getTime() <= Date.now()) {
+        if (room) await supabase.from('p2p_rooms').delete().eq('code', code);
+        return jsonResponse(req, 404, { error: '指定された合言葉の部屋が見つかりません。' });
+      }
+      if (room.status !== 'waiting') {
+        return jsonResponse(req, 409, { error: 'この部屋はすでに別のプレイヤーが参加済みです。' });
+      }
+
+      return jsonResponse(req, 200, {
+        ok: true,
+        code: room.code,
+        ruleMode: room.rule_mode,
+        offer: room.offer,
+        hostProfile: room.host_profile ?? null,
+        expiresAt: room.expires_at,
+      });
+    }
+
+    // POST /p2p/rooms/answer（ゲストによるAnswer登録）
+    if (req.method === 'POST' && path === '/p2p/rooms/answer') {
+      const body = await readJsonBody(req);
+      if (!body) return jsonResponse(req, 400, { error: 'リクエスト形式が不正です。' });
+
+      const code = normalizeRoomCode(body.code ?? body.roomCode);
+      const answer = body.answer ?? body.answerSdp ?? null;
+      const guestProfile = body.guestProfile ?? body.profile ?? null;
+
+      if (!code || !answer) {
+        return jsonResponse(req, 400, { error: '合言葉または接続情報（Answer）が不足しています。' });
+      }
+      if (!validateJsonBytes(answer) || !validateJsonBytes(guestProfile)) {
+        return jsonResponse(req, 400, { error: '送信データサイズが上限を超えています。' });
+      }
+
+      const nowIso = new Date().toISOString();
+      const { data: updated, error } = await supabase
+        .from('p2p_rooms')
+        .update({
+          answer,
+          guest_profile: guestProfile,
+          status: 'answered',
+          updated_at: nowIso,
+        })
+        .eq('code', code)
+        .eq('status', 'waiting')
+        .gt('expires_at', nowIso)
+        .select('code, rule_mode')
+        .maybeSingle();
+
+      if (error) throw new Error(error.message);
+      if (!updated) {
+        return jsonResponse(req, 404, {
+          error: '部屋が見つからないか、すでに参加済み・期限切れです。',
+        });
+      }
+
+      return jsonResponse(req, 200, {
+        ok: true,
+        code: updated.code,
+        ruleMode: updated.rule_mode,
+      });
+    }
+
+    // GET /p2p/rooms/poll?code=...&hostSecret=...（ホストによるAnswerポーリング）
+    if (req.method === 'GET' && path === '/p2p/rooms/poll') {
+      const code = normalizeRoomCode(url.searchParams.get('code'));
+      const hostSecret = String(url.searchParams.get('hostSecret') ?? '').trim();
+
+      if (!code || !hostSecret) {
+        return jsonResponse(req, 400, { error: '部屋コードまたは認証情報が不足しています。' });
+      }
+
+      const { data: room, error } = await supabase
+        .from('p2p_rooms')
+        .select('code, host_secret_hash, status, answer, guest_profile, expires_at')
+        .eq('code', code)
+        .maybeSingle();
+
+      if (error) throw new Error(error.message);
+      if (!room || new Date(room.expires_at).getTime() <= Date.now()) {
+        if (room) await supabase.from('p2p_rooms').delete().eq('code', code);
+        return jsonResponse(req, 404, { error: '部屋の有効期限が切れたか、すでに閉じられています。' });
+      }
+
+      const candidateHash = await sha256Hex(hostSecret);
+      if (!timingSafeEqualHex(candidateHash, room.host_secret_hash)) {
+        return jsonResponse(req, 403, { error: '部屋の認証情報が一致しません。' });
+      }
+
+      const ready = room.status === 'answered' && Boolean(room.answer);
+      return jsonResponse(req, 200, {
+        ok: true,
+        code: room.code,
+        status: room.status,
+        ready,
+        answer: ready ? room.answer : null,
+        guestProfile: ready ? (room.guest_profile ?? null) : null,
+      });
+    }
+
+    // POST /p2p/rooms/close（ホストによる部屋クローズ・削除）
+    if (req.method === 'POST' && path === '/p2p/rooms/close') {
+      const body = await readJsonBody(req);
+      const code = normalizeRoomCode(body?.code ?? body?.roomCode);
+      const hostSecret = String(body?.hostSecret ?? '').trim();
+
+      if (!code) {
+        return jsonResponse(req, 200, { ok: true });
+      }
+
+      const { data: room } = await supabase
+        .from('p2p_rooms')
+        .select('host_secret_hash')
+        .eq('code', code)
+        .maybeSingle();
+
+      if (room && hostSecret) {
+        const candidateHash = await sha256Hex(hostSecret);
+        if (timingSafeEqualHex(candidateHash, room.host_secret_hash)) {
+          await supabase.from('p2p_rooms').delete().eq('code', code);
+        }
+      }
+
+      return jsonResponse(req, 200, { ok: true });
     }
 
     return jsonResponse(req, 404, { error: 'Not Found' });

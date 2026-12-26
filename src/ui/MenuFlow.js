@@ -300,6 +300,7 @@ export class MenuFlow {
     getMatchSnapshot = null,
     onStartMinigame = null,
     isMinigameActive = null,
+    onlineController = null,
   }) {
     this.characters = characters;
     this.stages = stages;
@@ -314,7 +315,21 @@ export class MenuFlow {
     this.getMatchSnapshot = getMatchSnapshot;
     this.onStartMinigame = onStartMinigame;
     this.isMinigameActive = isMinigameActive;
+    this.onlineController = onlineController;
     this.lastMinigameResult = null;
+    this.lastOnlineResult = null;
+
+    this.onlineUi = {
+      tab: 'create', // 'create' | 'join'
+      ruleMode: 'training', // 'training' | 'flat'
+      stageId: stages[1]?.id || stages[0]?.id || 'stage_2_japan',
+      roomCodeInput: '',
+      joinCodeInput: '',
+      guestNameInput: '',
+      statusMessage: '',
+      errorMessage: '',
+      isSubmitting: false,
+    };
 
     this.auth = new AuthService({
       onSyncError: (msg, { status } = {}) => {
@@ -1245,6 +1260,169 @@ export class MenuFlow {
   }
 
   /* ========================================================================
+   * オンライン対戦連携 API（main.js / P2PClient とのブリッジ）
+   * ======================================================================== */
+
+  getAuthToken() {
+    if (!this.auth) return null;
+    if (typeof this.auth.getToken === 'function') return this.auth.getToken();
+    if (typeof this.auth.getAccessToken === 'function') return this.auth.getAccessToken();
+    if (typeof this.auth.getSessionToken === 'function') return this.auth.getSessionToken();
+    return this.auth.sessionToken || this.auth.token || this.auth.session?.token || null;
+  }
+
+  getPlayerProfileForOnline() {
+    const authProfile = this.getAuthProfile();
+    const rawName = authProfile.isLoggedIn
+      ? authProfile.playerName
+      : (this.onlineUi.guestNameInput || '').trim() || 'GUEST';
+    return {
+      playerName: rawName.slice(0, 16),
+      equippedTitleId: this.saveData.equippedTitleId || 'cyber_rookie',
+      lineupCharacters: this.getActiveLineupCharacters(),
+    };
+  }
+
+  hideAllMenusForOnlineMatch() {
+    this.onlineUi.isSubmitting = false;
+    this.onlineUi.errorMessage = '';
+    if (this.modalEl) {
+      this.modalEl.classList.add('is-hidden');
+    }
+    this.hideForMatch();
+  }
+
+  onOnlineStateChanged(state = {}) {
+    const detail = state.detail || {};
+    if (detail.message) {
+      this.onlineUi.statusMessage = detail.message;
+    }
+
+    if (state.status === 'error') {
+      this.onlineUi.isSubmitting = false;
+      this.onlineUi.errorMessage = detail.message || '接続エラーが発生しました。';
+      this.onlineUi.statusMessage = '';
+    } else if (
+      state.status === 'waiting' ||
+      state.status === 'connecting' ||
+      state.status === 'connected'
+    ) {
+      this.onlineUi.isSubmitting = false;
+      this.onlineUi.errorMessage = '';
+    } else if (state.status === 'idle') {
+      this.onlineUi.isSubmitting = false;
+    }
+
+    // RTTのみ更新された場合は入力フォーカスを維持するため部分DOM更新に留める
+    const isRttOnlyUpdate =
+      Object.prototype.hasOwnProperty.call(state, 'rttMs') &&
+      !Object.prototype.hasOwnProperty.call(state, 'detail') &&
+      !Object.prototype.hasOwnProperty.call(state, 'disconnectReason') &&
+      !Object.prototype.hasOwnProperty.call(state, 'status') &&
+      !Object.prototype.hasOwnProperty.call(state, 'rematchSelfRequested') &&
+      !Object.prototype.hasOwnProperty.call(state, 'rematchPeerRequested');
+
+    if (isRttOnlyUpdate) {
+      this._updateOnlineRttBadge(state.rttMs);
+      return;
+    }
+
+    if (this.currentScreen === 'online' || this.currentScreen === 'online_result') {
+      this._renderCurrentScreen();
+    }
+  }
+
+  onOnlineDisconnected(reason, { wasInMatch = false } = {}) {
+    const msg = reason || '対戦相手との接続が切れました。';
+    this.onlineUi.isSubmitting = false;
+    this.onlineUi.statusMessage = '';
+    this.onlineUi.errorMessage = msg;
+
+    if (wasInMatch) {
+      this.showScreen('online');
+    } else if (this.currentScreen === 'online' || this.currentScreen === 'online_result') {
+      this._renderCurrentScreen();
+    }
+    this.showToast(msg, '#FF4D4F');
+  }
+
+  recordAndShowOnlineMatchResult({
+    won,
+    snapshot,
+    ruleMode = 'training',
+    roomCode = null,
+    opponentName = 'OPPONENT',
+    role = 'host',
+  }) {
+    if (!this.saveData.online) {
+      this.saveData.online = { matches: 0, wins: 0 };
+    }
+    if (!this.saveData.careerStats) {
+      this.saveData.careerStats = { rolling: 0, scissors: 0, block: 0, ace: 0 };
+    }
+
+    const isWin = Boolean(won);
+    const ps = snapshot?.stats?.player || {
+      points: 0,
+      rolling: 0,
+      scissors: 0,
+      block: 0,
+      ace: 0,
+    };
+
+    // オンライン戦績 & 累計テクニカル加算
+    this.saveData.online.matches += 1;
+    if (isWin) {
+      this.saveData.online.wins += 1;
+    }
+
+    this.saveData.careerStats.rolling += ps.rolling || 0;
+    this.saveData.careerStats.scissors += ps.scissors || 0;
+    this.saveData.careerStats.block += ps.block || 0;
+    this.saveData.careerStats.ace += ps.ace || 0;
+
+    // オンライン対戦EXP精算
+    const earnedBase = isWin ? 180 : 70;
+    const techBonus =
+      (ps.rolling || 0) * 16 +
+      (ps.scissors || 0) * 12 +
+      (ps.block || 0) * 20 +
+      (ps.ace || 0) * 18;
+    const straightBonus = isWin && (snapshot?.sets?.opponent ?? 0) === 0 ? 50 : 0;
+    const totalExp = earnedBase + techBonus + straightBonus;
+
+    this.saveData.exp += totalExp;
+    const newlyUnlockedTitles = this._evaluateTitles({ isWin });
+    this._persistSave({ immediate: true });
+
+    this.lastOnlineResult = {
+      isWin,
+      snapshot,
+      ruleMode: ruleMode === 'flat' ? 'flat' : 'training',
+      roomCode,
+      opponentName: opponentName || 'OPPONENT',
+      role,
+      expBreakdown: {
+        earnedBase,
+        techBonus,
+        straightBonus,
+        totalExp,
+        newBalance: this.saveData.exp,
+      },
+      newlyUnlockedTitles,
+      onlineStatsAfter: { ...this.saveData.online },
+    };
+
+    this.showScreen('online_result');
+  }
+
+  _updateOnlineRttBadge(rttMs) {
+    const el = this.overlayEl?.querySelector('[data-online-rtt]');
+    if (!el) return;
+    el.textContent = typeof rttMs === 'number' ? `PING ${rttMs}ms` : 'PING --ms';
+  }
+
+  /* ========================================================================
    * DOMマウント・モーダル・トースト
    * ======================================================================== */
 
@@ -1259,6 +1437,20 @@ export class MenuFlow {
     this.inMatchMenuBtn.className = 'is-hidden';
     this.inMatchMenuBtn.innerHTML = `<span class="st-burger"></span><span>MENU</span>`;
     this.inMatchMenuBtn.addEventListener('click', () => {
+      if (this.onlineController?.getState?.()?.inMatch) {
+        this._showConfirmModal(
+          'ONLINE MATCH PAUSE',
+          'オンライン対戦から退室して通信を切断しますか？（この試合の戦績は記録されません）',
+          '退室して切断',
+          () => {
+            this.onlineController.leaveRoom('対戦相手が試合を退室しました。');
+            if (this.onReturnToMenu) this.onReturnToMenu();
+            this.showScreen('online');
+            this.showToast('オンライン対戦から退室しました', '#E8B931');
+          }
+        );
+        return;
+      }
       if (this.isMinigameActive?.()) {
         this._showConfirmModal(
           'MINIGAME PAUSE',
@@ -2182,6 +2374,12 @@ export class MenuFlow {
       case 'minigame_result':
         this._renderMinigameResultScreen();
         break;
+      case 'online':
+        this._renderOnlineScreen();
+        break;
+      case 'online_result':
+        this._renderOnlineResultScreen();
+        break;
       default:
         break;
     }
@@ -2298,14 +2496,15 @@ export class MenuFlow {
               </button>
             </div>
 
-            <button type="button" class="st-nav-item is-locked" data-action="go-online">
+            <button type="button" class="st-nav-item st-nav-online" data-action="go-online">
               <span class="st-nav-index">05</span>
               <span class="st-nav-body">
                 <span class="st-nav-label">ONLINE MATCH</span>
-                <span class="st-nav-sub">リアルタイム通信対戦</span>
+                <span class="st-nav-sub">合言葉で1vs1 低遅延P2Pオンライン対戦</span>
               </span>
               <span class="st-nav-right">
-                <span class="st-nav-lock">${svgLock(14)}</span>
+                <span class="st-nav-stat">${this.saveData.online?.wins || 0}W / ${this.saveData.online?.matches || 0}戦</span>
+                ${svgArrowRight(16)}
               </span>
             </button>
           </nav>
@@ -2364,7 +2563,9 @@ export class MenuFlow {
     this.overlayEl.querySelector('[data-action="go-tour"]').onclick = () => this.showScreen('tour');
     this.overlayEl.querySelector('[data-action="go-team"]').onclick = () => this.showScreen('team');
     this.overlayEl.querySelector('[data-action="go-online"]').onclick = () => {
-      this.showToast('To Be Continued...', '#E8B931');
+      this.onlineUi.errorMessage = '';
+      this.onlineUi.statusMessage = '';
+      this.showScreen('online');
     };
     this.overlayEl.querySelector('[data-action="show-controls"]').onclick = () => {
       this._showControlsModal();
@@ -3635,6 +3836,651 @@ export class MenuFlow {
 
     this.modalEl.classList.remove('is-hidden');
     void fetchBoard();
+  }
+
+  /* ========================================================================
+   * 6. オンライン対戦ロビー & リザルト画面（合言葉マッチング・戦績連動）
+   * ======================================================================== */
+
+  _escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  _copyRoomCodeToClipboard(code) {
+    if (!code) return;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard
+        .writeText(code)
+        .then(() => this.showToast(`合言葉「${code}」をコピーしました`, '#C6F91F'))
+        .catch(() => this._fallbackCopyText(code));
+      return;
+    }
+    this._fallbackCopyText(code);
+  }
+
+  _fallbackCopyText(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      this.showToast(`合言葉「${text}」をコピーしました`, '#C6F91F');
+    } catch {
+      this.showToast(`合言葉: ${text}`, '#E8B931');
+    }
+  }
+
+  _renderOnlineScreen() {
+    const net = this.onlineController?.getState?.() || {
+      status: 'idle',
+      role: null,
+      roomCode: null,
+      ruleMode: this.onlineUi.ruleMode,
+      rttMs: null,
+      connected: false,
+      peerName: null,
+    };
+
+    const authProfile = this.getAuthProfile();
+    const equippedTitle = this.getEquippedTitle();
+    const lineup = this.getActiveLineupCharacters();
+    const teamOvr = this.getTeamAverageOvr();
+    const onlineStats = this.saveData.online || { matches: 0, wins: 0 };
+    const winRate =
+      onlineStats.matches > 0
+        ? Math.round((onlineStats.wins / onlineStats.matches) * 100)
+        : 0;
+
+    const isSessionActive =
+      net.status === 'creating' ||
+      net.status === 'waiting' ||
+      net.status === 'joining' ||
+      net.status === 'connecting' ||
+      net.status === 'connected';
+
+    const activeRuleMode = isSessionActive ? net.ruleMode : this.onlineUi.ruleMode;
+    const displayName = authProfile.isLoggedIn
+      ? authProfile.playerName
+      : this.onlineUi.guestNameInput || '';
+
+    const stageOptionsHtml = this.stages
+      .map((st) => {
+        const selected = st.id === this.onlineUi.stageId ? 'selected' : '';
+        return `<option value="${this._escapeHtml(st.id)}" ${selected}>ST.0${st.stageNumber} ${this._escapeHtml(st.nameJa)}</option>`;
+      })
+      .join('');
+
+    const lineupRowsHtml = ROLES.map((role) => {
+      const ch = lineup[role];
+      const meta = ROLE_META[role];
+      const ovr = ch ? this.calcOvr(ch.stats) : 65;
+      return `
+        <div class="st-online-member">
+          <span class="st-regu-tag" style="color:${meta.color}">${meta.short}</span>
+          <span class="st-online-member-name">${this._escapeHtml(ch ? ch.name : '-')}</span>
+          <span class="st-online-member-ovr">${activeRuleMode === 'flat' ? 'FLAT' : `OVR ${ovr}`}</span>
+        </div>
+      `;
+    }).join('');
+
+    const errorBannerHtml = this.onlineUi.errorMessage
+      ? `
+        <div class="st-online-alert is-error">
+          <strong>CONNECTION ERROR</strong>
+          <span>${this._escapeHtml(this.onlineUi.errorMessage)}</span>
+        </div>
+      `
+      : '';
+
+    let leftPanelBody = '';
+
+    if (isSessionActive) {
+      const statusLabelMap = {
+        creating: 'CREATING ROOM...',
+        waiting: 'WAITING FOR OPPONENT...',
+        joining: 'SEARCHING ROOM...',
+        connecting: 'CONNECTING P2P...',
+        connected: 'CONNECTED // STARTING MATCH...',
+      };
+      const statusLabel = statusLabelMap[net.status] || 'CONNECTING...';
+      const statusDesc =
+        this.onlineUi.statusMessage ||
+        (net.status === 'waiting'
+          ? '合言葉を対戦相手へ伝えて入室を待ってください。'
+          : '直接通信を確立しています...');
+
+      leftPanelBody = `
+        <div class="st-online-wait-box">
+          <div class="st-online-wait-head">
+            <span class="st-online-pulse"></span>
+            <span>${statusLabel}</span>
+            <span class="st-online-rtt" data-online-rtt>${
+              typeof net.rttMs === 'number' ? `PING ${net.rttMs}ms` : 'PING --ms'
+            }</span>
+          </div>
+
+          ${
+            net.roomCode
+              ? `
+            <div class="st-online-code-card">
+              <div class="st-online-code-meta">
+                <span>ROOM PASSCODE</span>
+                <strong>${activeRuleMode === 'flat' ? 'FLAT統一ルール' : '育成反映ルール'} / ${
+                  net.role === 'host' ? 'HOST (+Z)' : 'GUEST (-Z)'
+                }</strong>
+              </div>
+              <div class="st-online-code-row">
+                <div class="st-online-code-val">${this._escapeHtml(net.roomCode)}</div>
+                <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="copy-room-code">
+                  COPY
+                </button>
+              </div>
+            </div>
+          `
+              : ''
+          }
+
+          <p class="st-online-wait-desc">${this._escapeHtml(statusDesc)}</p>
+          ${
+            net.peerName
+              ? `<div class="st-online-peer-line">OPPONENT: <strong>${this._escapeHtml(net.peerName)}</strong></div>`
+              : ''
+          }
+
+          <div class="st-online-wait-actions">
+            <button type="button" class="st-btn st-btn-danger st-btn-sm" data-action="cancel-online">
+              キャンセル / 退室
+            </button>
+          </div>
+        </div>
+      `;
+    } else if (this.onlineUi.tab === 'create') {
+      leftPanelBody = `
+        <form class="st-online-form" data-online-form="create">
+          <div class="st-online-field-row">
+            <label class="st-auth-field">
+              <span>プレイヤー名${authProfile.isLoggedIn ? '（アカウント名）' : '（ゲスト任意・最大16文字）'}</span>
+              <input
+                type="text"
+                name="playerName"
+                maxlength="16"
+                placeholder="GUEST"
+                value="${this._escapeHtml(displayName)}"
+                ${authProfile.isLoggedIn ? 'readonly' : ''}
+              />
+            </label>
+            <label class="st-auth-field">
+              <span>対戦コート</span>
+              <select name="stageId" class="st-online-select">${stageOptionsHtml}</select>
+            </label>
+          </div>
+
+          <div class="st-auth-field">
+            <span>対戦ルール</span>
+            <div class="st-online-rule-grid">
+              <button
+                type="button"
+                class="st-online-rule-btn ${this.onlineUi.ruleMode === 'training' ? 'is-selected' : ''}"
+                data-select-rule="training"
+              >
+                <strong>育成反映</strong>
+                <small>強化した能力値で勝負</small>
+              </button>
+              <button
+                type="button"
+                class="st-online-rule-btn ${this.onlineUi.ruleMode === 'flat' ? 'is-selected' : ''}"
+                data-select-rule="flat"
+              >
+                <strong>フラット統一</strong>
+                <small>全選手同条件で実力勝負</small>
+              </button>
+            </div>
+          </div>
+
+          <label class="st-auth-field">
+            <span>合言葉（任意・空欄なら5桁コードを自動発行）</span>
+            <input
+              type="text"
+              name="roomCode"
+              maxlength="16"
+              placeholder="空欄で自動発行（例: 48291 / takraw）"
+              value="${this._escapeHtml(this.onlineUi.roomCodeInput)}"
+            />
+          </label>
+
+          <div class="st-online-submit-row">
+            <button type="submit" class="st-btn st-btn-volt st-btn-kickoff" ${
+              this.onlineUi.isSubmitting || !this.onlineController ? 'disabled' : ''
+            }>
+              <span>部屋を作成して合言葉を発行</span>
+              ${svgArrowRight(16)}
+            </button>
+          </div>
+        </form>
+      `;
+    } else {
+      leftPanelBody = `
+        <form class="st-online-form" data-online-form="join">
+          <label class="st-auth-field">
+            <span>プレイヤー名${authProfile.isLoggedIn ? '（アカウント名）' : '（ゲスト任意・最大16文字）'}</span>
+            <input
+              type="text"
+              name="playerName"
+              maxlength="16"
+              placeholder="GUEST"
+              value="${this._escapeHtml(displayName)}"
+              ${authProfile.isLoggedIn ? 'readonly' : ''}
+            />
+          </label>
+
+          <label class="st-auth-field">
+            <span>ホストから受け取った合言葉</span>
+            <input
+              type="text"
+              name="joinCode"
+              maxlength="16"
+              required
+              placeholder="合言葉を入力（例: 48291）"
+              value="${this._escapeHtml(this.onlineUi.joinCodeInput)}"
+            />
+          </label>
+
+          <p class="st-online-hint">
+            ※ ルール（育成反映 / フラット統一）とコートはホスト側の設定が適用されます。
+          </p>
+
+          <div class="st-online-submit-row">
+            <button type="submit" class="st-btn st-btn-volt st-btn-kickoff" ${
+              this.onlineUi.isSubmitting || !this.onlineController ? 'disabled' : ''
+            }>
+              <span>合言葉で部屋に参加する</span>
+              ${svgArrowRight(16)}
+            </button>
+          </div>
+        </form>
+      `;
+    }
+
+    this.overlayEl.innerHTML = `
+      <div class="st-screen st-sub-screen st-online-screen">
+        <header class="st-topbar">
+          <button type="button" class="st-btn st-btn-ghost st-btn-sm" data-action="back-title">
+            ${svgArrowLeft(15)}<span>TITLE</span>
+          </button>
+        </header>
+
+        <div class="st-online-layout">
+          <section class="st-online-main-card">
+            <div class="st-online-tabs">
+              <button
+                type="button"
+                class="st-online-tab ${this.onlineUi.tab === 'create' ? 'is-active' : ''}"
+                data-online-tab="create"
+                ${isSessionActive ? 'disabled' : ''}
+              >
+                部屋を作る（HOST）
+              </button>
+              <button
+                type="button"
+                class="st-online-tab ${this.onlineUi.tab === 'join' ? 'is-active' : ''}"
+                data-online-tab="join"
+                ${isSessionActive ? 'disabled' : ''}
+              >
+                合言葉で参加（GUEST）
+              </button>
+            </div>
+
+            ${errorBannerHtml}
+            ${leftPanelBody}
+          </section>
+
+          <aside class="st-online-side-card">
+            <div class="st-section-cap">YOUR ENTRY REGU</div>
+            <div class="st-online-profile-box">
+              <div class="st-online-profile-name">${this._escapeHtml(
+                authProfile.isLoggedIn ? authProfile.playerName : displayName || 'GUEST'
+              )}</div>
+              <div class="st-online-profile-title">${this._escapeHtml(equippedTitle.name)}</div>
+              <div class="st-online-profile-ovr">
+                ${activeRuleMode === 'flat' ? 'FLAT RULE (ALL EQUAL)' : `TEAM OVR ${teamOvr}`}
+              </div>
+            </div>
+
+            <div class="st-online-members">${lineupRowsHtml}</div>
+
+            <div class="st-online-side-actions">
+              <button type="button" class="st-btn st-btn-outline st-btn-sm" data-action="go-training" ${
+                isSessionActive ? 'disabled' : ''
+              }>
+                レグ編成・ユニフォーム変更
+              </button>
+            </div>
+
+            <div class="st-online-notes">
+              <div class="st-section-cap">P2P CONNECTION NOTES</div>
+              <ul>
+                <li>試合中はブラウザ同士の直接通信（WebRTC P2P）で動作します。</li>
+                <li>両プレイヤーとも視点は手前側（180度反転同期）で操作できます。</li>
+                <li>企業Wi-Fiや厳格なNAT環境では接続に失敗する場合があります。</li>
+              </ul>
+            </div>
+          </aside>
+        </div>
+      </div>
+    `;
+
+    // 戻る（待機中・接続中なら安全に退室）
+    this.overlayEl.querySelector('[data-action="back-title"]').onclick = () => {
+      if (isSessionActive) {
+        this.onlineController?.leaveRoom?.('ホストまたはゲストがロビーを退出しました。');
+      }
+      this.onlineUi.errorMessage = '';
+      this.onlineUi.statusMessage = '';
+      this.showScreen('title');
+    };
+
+    // 編成画面へ
+    const goTrainingBtn = this.overlayEl.querySelector('[data-action="go-training"]');
+    if (goTrainingBtn) {
+      goTrainingBtn.onclick = () => {
+        if (isSessionActive) return;
+        this.showScreen('training');
+      };
+    }
+
+    // タブ切替
+    this.overlayEl.querySelectorAll('[data-online-tab]').forEach((btn) => {
+      btn.onclick = () => {
+        if (isSessionActive) return;
+        this.onlineUi.tab = btn.dataset.onlineTab;
+        this.onlineUi.errorMessage = '';
+        this._renderOnlineScreen();
+      };
+    });
+
+    // ルール選択
+    this.overlayEl.querySelectorAll('[data-select-rule]').forEach((btn) => {
+      btn.onclick = () => {
+        this.onlineUi.ruleMode = btn.dataset.selectRule === 'flat' ? 'flat' : 'training';
+        this._renderOnlineScreen();
+      };
+    });
+
+    // 合言葉コピー
+    const copyBtn = this.overlayEl.querySelector('[data-action="copy-room-code"]');
+    if (copyBtn && net.roomCode) {
+      copyBtn.onclick = () => this._copyRoomCodeToClipboard(net.roomCode);
+    }
+
+    // キャンセル / 退室
+    const cancelBtn = this.overlayEl.querySelector('[data-action="cancel-online"]');
+    if (cancelBtn) {
+      cancelBtn.onclick = () => {
+        this.onlineController?.leaveRoom?.('対戦準備をキャンセルしました。');
+        this.onlineUi.statusMessage = '';
+        this.onlineUi.errorMessage = '';
+        this._renderOnlineScreen();
+      };
+    }
+
+    // 部屋作成フォーム
+    const createForm = this.overlayEl.querySelector('[data-online-form="create"]');
+    if (createForm) {
+      const nameInput = createForm.querySelector('input[name="playerName"]');
+      const codeInput = createForm.querySelector('input[name="roomCode"]');
+      const stageSelect = createForm.querySelector('select[name="stageId"]');
+
+      if (nameInput && !authProfile.isLoggedIn) {
+        nameInput.addEventListener('input', () => {
+          this.onlineUi.guestNameInput = nameInput.value;
+        });
+      }
+      if (codeInput) {
+        codeInput.addEventListener('input', () => {
+          this.onlineUi.roomCodeInput = codeInput.value;
+        });
+      }
+      if (stageSelect) {
+        stageSelect.addEventListener('change', () => {
+          this.onlineUi.stageId = stageSelect.value;
+        });
+      }
+
+      createForm.onsubmit = async (e) => {
+        e.preventDefault();
+        if (!this.onlineController || this.onlineUi.isSubmitting) return;
+
+        if (!authProfile.isLoggedIn && nameInput) {
+          this.onlineUi.guestNameInput = nameInput.value.trim();
+        }
+        this.onlineUi.roomCodeInput = (codeInput?.value || '').trim();
+        this.onlineUi.stageId = stageSelect?.value || this.onlineUi.stageId;
+        this.onlineUi.errorMessage = '';
+        this.onlineUi.statusMessage = '部屋を作成しています...';
+        this.onlineUi.isSubmitting = true;
+        this._renderOnlineScreen();
+
+        try {
+          await this.onlineController.createRoom({
+            roomCode: this.onlineUi.roomCodeInput || null,
+            ruleMode: this.onlineUi.ruleMode,
+            stageId: this.onlineUi.stageId,
+            profile: this.getPlayerProfileForOnline(),
+            authToken: this.getAuthToken(),
+          });
+        } catch (err) {
+          this.onlineUi.isSubmitting = false;
+          this.onlineUi.statusMessage = '';
+          this.onlineUi.errorMessage = err?.message || '部屋の作成に失敗しました。';
+          this._renderOnlineScreen();
+        }
+      };
+    }
+
+    // 部屋参加フォーム
+    const joinForm = this.overlayEl.querySelector('[data-online-form="join"]');
+    if (joinForm) {
+      const nameInput = joinForm.querySelector('input[name="playerName"]');
+      const joinCodeInput = joinForm.querySelector('input[name="joinCode"]');
+
+      if (nameInput && !authProfile.isLoggedIn) {
+        nameInput.addEventListener('input', () => {
+          this.onlineUi.guestNameInput = nameInput.value;
+        });
+      }
+      if (joinCodeInput) {
+        joinCodeInput.addEventListener('input', () => {
+          this.onlineUi.joinCodeInput = joinCodeInput.value;
+        });
+      }
+
+      joinForm.onsubmit = async (e) => {
+        e.preventDefault();
+        if (!this.onlineController || this.onlineUi.isSubmitting) return;
+
+        if (!authProfile.isLoggedIn && nameInput) {
+          this.onlineUi.guestNameInput = nameInput.value.trim();
+        }
+        const code = (joinCodeInput?.value || '').trim();
+        this.onlineUi.joinCodeInput = code;
+
+        if (!code) {
+          this.onlineUi.errorMessage = '合言葉を入力してください。';
+          this._renderOnlineScreen();
+          return;
+        }
+
+        this.onlineUi.errorMessage = '';
+        this.onlineUi.statusMessage = `合言葉「${code}」の部屋へ接続中...`;
+        this.onlineUi.isSubmitting = true;
+        this._renderOnlineScreen();
+
+        try {
+          await this.onlineController.joinRoom({
+            roomCode: code,
+            profile: this.getPlayerProfileForOnline(),
+            authToken: this.getAuthToken(),
+          });
+        } catch (err) {
+          this.onlineUi.isSubmitting = false;
+          this.onlineUi.statusMessage = '';
+          this.onlineUi.errorMessage = err?.message || '部屋への参加に失敗しました。';
+          this._renderOnlineScreen();
+        }
+      };
+    }
+  }
+
+  _renderOnlineResultScreen() {
+    const r = this.lastOnlineResult;
+    if (!r) {
+      this.showScreen('online');
+      return;
+    }
+
+    const net = this.onlineController?.getState?.() || {
+      connected: false,
+      rttMs: null,
+      rematchSelfRequested: false,
+      rematchPeerRequested: false,
+    };
+
+    const sets = r.snapshot?.sets || { player: 0, opponent: 0 };
+    const ps = r.snapshot?.stats?.player || {
+      points: 0,
+      rolling: 0,
+      scissors: 0,
+      block: 0,
+      ace: 0,
+    };
+    const os = r.snapshot?.stats?.opponent || {
+      points: 0,
+      rolling: 0,
+      scissors: 0,
+      block: 0,
+      ace: 0,
+    };
+
+    const canRematch = Boolean(net.connected);
+    let rematchLabel = 'もう一度対戦（再戦）';
+    let rematchNotice = '';
+
+    if (!canRematch) {
+      rematchLabel = '通信切断済み';
+      rematchNotice = '対戦相手との接続が終了したため再戦できません。';
+    } else if (net.rematchSelfRequested) {
+      rematchLabel = '相手の応答待ち...';
+      rematchNotice = '再戦リクエストを送信しました。相手が承諾すると試合が始まります。';
+    } else if (net.rematchPeerRequested) {
+      rematchLabel = '再戦リクエストを承諾！';
+      rematchNotice = `${r.opponentName} が再戦を希望しています！`;
+    }
+
+    const unlockedHtml =
+      r.newlyUnlockedTitles && r.newlyUnlockedTitles.length > 0
+        ? `
+          <div class="st-online-unlock-box">
+            <div class="st-section-cap">NEW TITLE UNLOCKED</div>
+            ${r.newlyUnlockedTitles
+              .map((t) => `<div class="st-online-unlock-item">${this._escapeHtml(t.name)}</div>`)
+              .join('')}
+          </div>
+        `
+        : '';
+
+    this.overlayEl.innerHTML = `
+      <div class="st-screen st-sub-screen st-online-result-screen">
+        <div class="st-online-result-card ${r.isWin ? 'is-win' : 'is-lose'}">
+          <div class="st-online-result-head">
+            <div class="st-topbar-kicker">
+              ONLINE MATCH RESULT // ${r.ruleMode === 'flat' ? 'FLAT RULE' : 'TRAINING RULE'}
+              ${r.roomCode ? `// ROOM ${this._escapeHtml(r.roomCode)}` : ''}
+            </div>
+            <h2 class="st-online-result-verdict">${r.isWin ? 'VICTORY' : 'DEFEAT'}</h2>
+            <div class="st-online-result-score">
+              <span>YOU</span>
+              <strong>${sets.player} - ${sets.opponent}</strong>
+              <span>${this._escapeHtml(r.opponentName)}</span>
+            </div>
+          </div>
+
+          <div class="st-online-result-grid">
+            <div class="st-online-stat-box">
+              <div class="st-section-cap">MATCH STATS (YOU / OPP)</div>
+              <div class="st-online-stat-row"><span>TOTAL POINTS</span><strong>${ps.points || 0} / ${os.points || 0}</strong></div>
+              <div class="st-online-stat-row"><span>ROLLING SPIKE</span><strong>${ps.rolling || 0} / ${os.rolling || 0}</strong></div>
+              <div class="st-online-stat-row"><span>SCISSORS KICK</span><strong>${ps.scissors || 0} / ${os.scissors || 0}</strong></div>
+              <div class="st-online-stat-row"><span>BLOCK POINTS</span><strong>${ps.block || 0} / ${os.block || 0}</strong></div>
+              <div class="st-online-stat-row"><span>SERVICE ACE</span><strong>${ps.ace || 0} / ${os.ace || 0}</strong></div>
+            </div>
+
+            <div class="st-online-stat-box">
+              <div class="st-section-cap">REWARD &amp; CAREER RECORD</div>
+              <div class="st-online-stat-row"><span>MATCH BASE</span><strong>+${r.expBreakdown.earnedBase} EXP</strong></div>
+              <div class="st-online-stat-row"><span>TECHNICAL BONUS</span><strong>+${r.expBreakdown.techBonus} EXP</strong></div>
+              ${
+                r.expBreakdown.straightBonus > 0
+                  ? `<div class="st-online-stat-row"><span>STRAIGHT WIN</span><strong>+${r.expBreakdown.straightBonus} EXP</strong></div>`
+                  : ''
+              }
+              <div class="st-online-stat-row is-total"><span>TOTAL EARNED</span><strong>+${r.expBreakdown.totalExp} EXP</strong></div>
+              <div class="st-online-stat-row"><span>ONLINE RECORD</span><strong>${r.onlineStatsAfter.wins}勝 / ${r.onlineStatsAfter.matches}戦</strong></div>
+            </div>
+          </div>
+
+          ${unlockedHtml}
+          ${rematchNotice ? `<div class="st-online-rematch-note">${this._escapeHtml(rematchNotice)}</div>` : ''}
+
+          <div class="st-online-result-actions">
+            <button
+              type="button"
+              class="st-btn st-btn-volt"
+              data-action="online-rematch"
+              ${!canRematch || net.rematchSelfRequested ? 'disabled' : ''}
+            >
+              ${rematchLabel}
+            </button>
+            <button type="button" class="st-btn st-btn-outline" data-action="online-to-lobby">
+              部屋を出てロビーへ
+            </button>
+            <button type="button" class="st-btn st-btn-ghost" data-action="online-to-title">
+              タイトルへ
+            </button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const rematchBtn = this.overlayEl.querySelector('[data-action="online-rematch"]');
+    if (rematchBtn) {
+      rematchBtn.onclick = () => {
+        if (!canRematch || net.rematchSelfRequested) return;
+        this.onlineController?.requestRematch?.();
+        this._renderOnlineResultScreen();
+      };
+    }
+
+    this.overlayEl.querySelector('[data-action="online-to-lobby"]').onclick = () => {
+      this.onlineController?.leaveRoom?.('対戦相手がロビーへ戻りました。');
+      this.onlineUi.errorMessage = '';
+      this.onlineUi.statusMessage = '';
+      this.showScreen('online');
+    };
+
+    this.overlayEl.querySelector('[data-action="online-to-title"]').onclick = () => {
+      this.onlineController?.leaveRoom?.('対戦相手がタイトルへ戻りました。');
+      this.onlineUi.errorMessage = '';
+      this.onlineUi.statusMessage = '';
+      this.showScreen('title');
+    };
   }
 
   /* ========================================================================
@@ -5593,6 +6439,386 @@ export class MenuFlow {
       }
       .st-mg-rank-tabs {
         margin: 0;
+      }
+      /* ===== 05 ONLINE MATCH (LOBBY & RESULT) ===== */
+      .st-online-screen {
+        height: 100%;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+        box-sizing: border-box;
+        padding:
+          max(8px, env(safe-area-inset-top))
+          max(10px, env(safe-area-inset-right))
+          max(16px, env(safe-area-inset-bottom))
+          max(10px, env(safe-area-inset-left));
+      }
+      .st-topbar {
+        display: flex;
+        align-items: center;
+        max-width: 980px;
+        margin: 0 auto 6px;
+        padding: 0 16px;
+        box-sizing: border-box;
+      }
+      .st-nav-online:hover {
+        border-color: rgba(198, 249, 31, 0.55);
+      }
+      .st-online-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.85fr);
+        gap: 16px;
+        align-items: start;
+        width: 100%;
+        max-width: 980px;
+        margin: 0 auto;
+        padding: 12px 16px 24px;
+        box-sizing: border-box;
+      }
+      .st-online-main-card,
+      .st-online-side-card,
+      .st-online-result-card {
+        background: rgba(10, 16, 28, 0.88);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        border-radius: 14px;
+        padding: 18px;
+        box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+      }
+      .st-online-tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        margin-bottom: 16px;
+      }
+      .st-online-tab {
+        padding: 11px 12px;
+        border-radius: 9px;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.04);
+        color: rgba(255, 255, 255, 0.72);
+        font-weight: 800;
+        font-size: 13px;
+        cursor: pointer;
+        transition: all 0.16s ease;
+      }
+      .st-online-tab.is-active {
+        background: rgba(198, 249, 31, 0.16);
+        border-color: #C6F91F;
+        color: #C6F91F;
+      }
+      .st-online-tab:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+      }
+      .st-online-form {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .st-online-field-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .st-online-select {
+        width: 100%;
+        padding: 10px 12px;
+        border-radius: 8px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        background: rgba(6, 11, 20, 0.9);
+        color: #FFFFFF;
+        font-size: 13px;
+        font-weight: 700;
+        outline: none;
+      }
+      .st-online-rule-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .st-online-rule-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+        padding: 11px 12px;
+        border-radius: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.15);
+        background: rgba(255, 255, 255, 0.04);
+        color: #FFFFFF;
+        cursor: pointer;
+        text-align: left;
+      }
+      .st-online-rule-btn strong {
+        font-size: 13px;
+        letter-spacing: 0.03em;
+      }
+      .st-online-rule-btn small {
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.68);
+      }
+      .st-online-rule-btn.is-selected {
+        border-color: #C6F91F;
+        background: rgba(198, 249, 31, 0.14);
+      }
+      .st-online-hint {
+        margin: 0;
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.68);
+        line-height: 1.5;
+      }
+      .st-online-submit-row {
+        margin-top: 4px;
+      }
+      .st-online-alert {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 11px 13px;
+        border-radius: 10px;
+        margin-bottom: 14px;
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .st-online-alert.is-error {
+        background: rgba(255, 77, 79, 0.15);
+        border: 1px solid rgba(255, 77, 79, 0.65);
+        color: #FFD6D6;
+      }
+      .st-online-wait-box {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .st-online-wait-head {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-weight: 800;
+        font-size: 13px;
+        letter-spacing: 0.06em;
+        color: #C6F91F;
+      }
+      .st-online-pulse {
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        background: #C6F91F;
+        box-shadow: 0 0 12px #C6F91F;
+        animation: stOnlinePulse 1.2s infinite ease-in-out;
+      }
+      @keyframes stOnlinePulse {
+        0%, 100% { transform: scale(0.85); opacity: 0.55; }
+        50% { transform: scale(1.2); opacity: 1; }
+      }
+      .st-online-rtt {
+        margin-left: auto;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        color: #7AD7FF;
+      }
+      .st-online-code-card {
+        padding: 14px;
+        border-radius: 12px;
+        background: rgba(198, 249, 31, 0.08);
+        border: 1px solid rgba(198, 249, 31, 0.4);
+      }
+      .st-online-code-meta {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 11px;
+        color: rgba(255, 255, 255, 0.72);
+        margin-bottom: 8px;
+      }
+      .st-online-code-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .st-online-code-val {
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 28px;
+        font-weight: 900;
+        letter-spacing: 0.14em;
+        color: #FFFFFF;
+        word-break: break-all;
+      }
+      .st-online-wait-desc {
+        margin: 0;
+        font-size: 13px;
+        color: rgba(255, 255, 255, 0.85);
+        line-height: 1.6;
+      }
+      .st-online-peer-line {
+        font-size: 13px;
+        color: #7AD7FF;
+      }
+      .st-online-profile-box {
+        padding: 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        margin-bottom: 12px;
+      }
+      .st-online-profile-name {
+        font-size: 16px;
+        font-weight: 900;
+        color: #FFFFFF;
+      }
+      .st-online-profile-title {
+        font-size: 11px;
+        color: #E8B931;
+        margin-top: 2px;
+      }
+      .st-online-profile-ovr {
+        font-size: 12px;
+        font-weight: 800;
+        color: #C6F91F;
+        margin-top: 6px;
+      }
+      .st-online-members {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-bottom: 12px;
+      }
+      .st-online-member {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.04);
+        font-size: 12px;
+      }
+      .st-online-member-name {
+        flex: 1;
+        font-weight: 700;
+        color: #FFFFFF;
+      }
+      .st-online-member-ovr {
+        font-weight: 800;
+        color: rgba(255, 255, 255, 0.78);
+      }
+      .st-online-side-actions {
+        margin-bottom: 14px;
+      }
+      .st-online-notes ul {
+        margin: 6px 0 0;
+        padding-left: 16px;
+        font-size: 11px;
+        line-height: 1.6;
+        color: rgba(255, 255, 255, 0.68);
+      }
+      .st-online-result-screen {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+      .st-online-result-card {
+        width: 100%;
+        max-width: 720px;
+      }
+      .st-online-result-card.is-win {
+        border-color: rgba(198, 249, 31, 0.55);
+      }
+      .st-online-result-card.is-lose {
+        border-color: rgba(255, 77, 79, 0.5);
+      }
+      .st-online-result-head {
+        text-align: center;
+        margin-bottom: 16px;
+      }
+      .st-online-result-verdict {
+        margin: 6px 0;
+        font-size: 38px;
+        font-weight: 900;
+        letter-spacing: 0.1em;
+        color: #C6F91F;
+      }
+      .st-online-result-card.is-lose .st-online-result-verdict {
+        color: #FF6B6B;
+      }
+      .st-online-result-score {
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+        padding: 8px 18px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.06);
+        font-size: 14px;
+        font-weight: 800;
+      }
+      .st-online-result-score strong {
+        font-size: 22px;
+        color: #FFFFFF;
+      }
+      .st-online-result-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+      .st-online-stat-box {
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+      }
+      .st-online-stat-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        padding: 5px 0;
+        border-bottom: 1px dashed rgba(255, 255, 255, 0.08);
+        color: rgba(255, 255, 255, 0.78);
+      }
+      .st-online-stat-row:last-child {
+        border-bottom: none;
+      }
+      .st-online-stat-row strong {
+        color: #FFFFFF;
+      }
+      .st-online-stat-row.is-total strong {
+        color: #C6F91F;
+        font-size: 14px;
+      }
+      .st-online-unlock-box {
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(232, 185, 49, 0.14);
+        border: 1px solid rgba(232, 185, 49, 0.5);
+        margin-bottom: 12px;
+      }
+      .st-online-unlock-item {
+        font-size: 13px;
+        font-weight: 800;
+        color: #FFE58F;
+        margin-top: 4px;
+      }
+      .st-online-rematch-note {
+        text-align: center;
+        font-size: 12px;
+        color: #7AD7FF;
+        margin-bottom: 12px;
+      }
+      .st-online-result-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+      }
+      @media (max-width: 768px) {
+        .st-online-layout,
+        .st-online-field-row,
+        .st-online-result-grid {
+          grid-template-columns: 1fr;
+        }
+        .st-online-code-val {
+          font-size: 22px;
+        }
       }
     `;
     document.head.appendChild(style);
